@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.ImageView;
@@ -32,7 +33,6 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.textfield.TextInputEditText;
 
@@ -87,8 +87,6 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private TextView tvStateDesc;
     private MaterialButton btnStateAction;
     private TabLayout tabs;
-    private MaterialSwitch switchSystem;
-    private MaterialSwitch switchFramework;
     private RecyclerView listView;
     private View emptyView;
     private TextView emptyText;
@@ -102,6 +100,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
 
     private Map<String, Long> dataSizes = new HashMap<>();
     private final Map<String, Long> backupSizes = new HashMap<>();
+    private View cardState;
+    private LinearLayout cardContent;
+    private SharedPreferences filters;
     private boolean showSystem = false;
     private boolean showFramework = false;
     private boolean appsLoading = true;
@@ -124,24 +125,13 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         emptyText = findViewById(R.id.empty_text);
         loadingView = findViewById(R.id.loading);
         tvStats = findViewById(R.id.tv_stats);
-        switchSystem = findViewById(R.id.switch_system);
-        switchFramework = findViewById(R.id.switch_framework);
+        cardState = findViewById(R.id.card_state);
+        cardContent = findViewById(R.id.card_content);
+        cardState.setOnClickListener(v -> onStateAction());
 
-        SharedPreferences filters = getSharedPreferences("filters", MODE_PRIVATE);
+        filters = getSharedPreferences("filters", MODE_PRIVATE);
         showSystem = filters.getBoolean("show_system", false);
         showFramework = filters.getBoolean("show_framework", false);
-        switchSystem.setChecked(showSystem);
-        switchFramework.setChecked(showFramework);
-        switchSystem.setOnCheckedChangeListener((button, checked) -> {
-            showSystem = checked;
-            filters.edit().putBoolean("show_system", checked).apply();
-            applyFilter();
-        });
-        switchFramework.setOnCheckedChangeListener((button, checked) -> {
-            showFramework = checked;
-            filters.edit().putBoolean("show_framework", checked).apply();
-            applyFilter();
-        });
         etSearch = findViewById(R.id.et_search);
         tvStats.setOnClickListener(v -> {
             if (!Store.hasPublicAccess(this)) {
@@ -161,6 +151,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setOnMenuItemClickListener(this::onMenuItem);
+        syncFilterMenu(toolbar);
 
         tabs.addTab(tabs.newTab().setText(R.string.tab_installed));
         tabs.addTab(tabs.newTab().setText(R.string.tab_removed));
@@ -231,9 +222,36 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         super.onDestroy();
     }
 
+    private void syncFilterMenu(MaterialToolbar toolbar) {
+        Menu menu = toolbar.getMenu();
+        MenuItem systemItem = menu.findItem(R.id.action_show_system);
+        if (systemItem != null) {
+            systemItem.setChecked(showSystem);
+        }
+        MenuItem frameworkItem = menu.findItem(R.id.action_show_framework);
+        if (frameworkItem != null) {
+            frameworkItem.setChecked(showFramework);
+        }
+    }
+
     private boolean onMenuItem(MenuItem item) {
-        if (item.getItemId() == R.id.action_help) {
+        int id = item.getItemId();
+        if (id == R.id.action_help) {
             showHelp();
+            return true;
+        }
+        if (id == R.id.action_show_system) {
+            showSystem = !showSystem;
+            item.setChecked(showSystem);
+            filters.edit().putBoolean("show_system", showSystem).apply();
+            applyFilter();
+            return true;
+        }
+        if (id == R.id.action_show_framework) {
+            showFramework = !showFramework;
+            item.setChecked(showFramework);
+            filters.edit().putBoolean("show_framework", showFramework).apply();
+            applyFilter();
             return true;
         }
         return false;
@@ -278,7 +296,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             default:
                 boolean ready = shell.isReady();
                 colorRes = ready ? R.color.md_success : R.color.md_warning;
-                title = ready ? "已就绪" : "已授权，正在连接 shell…";
+                title = ready ? "Shizuku 已连接" : "已授权，正在连接 shell…";
                 desc = ready
                         ? "卸载时应用数据会留在系统里，重装同包名应用后自动恢复。"
                         : "第一次连接需要 1~2 秒。";
@@ -300,6 +318,23 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         tvState.setText(title);
         tvStateDesc.setText(desc);
         btnStateAction.setText(action);
+
+        // 连上以后收成一行，别占地方；点它可以直接刷新
+        setCardCompact(state == ShizukuBridge.State.READY && shell.isReady());
+    }
+
+    private void setCardCompact(boolean compact) {
+        if (cardContent == null) {
+            return;
+        }
+        int pad = compact ? dp(10) : dp(16);
+        cardContent.setPadding(pad, pad, pad, pad);
+        tvStateDesc.setVisibility(compact ? View.GONE : View.VISIBLE);
+        btnStateAction.setVisibility(compact ? View.GONE : View.VISIBLE);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void onStateAction() {
@@ -896,7 +931,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 + "· 部分系统的「空间清理」可能清掉已卸载应用留下的数据\n"
                 + "· 换签名重装同名应用也能读到旧数据，只装可信来源\n"
                 + "· 系统应用可能只能卸载更新，或者直接失败\n"
-                + "· 「系统应用 / 框架应用」开关默认关，打开后才会列出对应类别\n"
+                + "· 「系统应用 / 框架应用」在右上角菜单里，默认关，打开后才会列出对应类别\n"
                 + "  （框架应用指跑在系统共享 UID 上的核心包，卸了容易出问题）\n\n"
                 + "数据放哪\n"
                 + "· 已授权「所有文件访问」：/sdcard/Download/KeepData/，卸载本应用也不删\n"
