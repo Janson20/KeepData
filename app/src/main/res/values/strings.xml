@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">卸载保数据</string>
+    <string name="app_subtitle">卸载应用，数据留下</string>
+    <string name="help">说明</string>
+    <string name="search_hint">搜索应用或包名</string>
+    <string name="tab_installed">已安装</string>
+    <string name="tab_removed">已卸载</string>
+    <string name="tag_system">系统</string>
+    <string name="empty_apps">没有找到应用</string>
+    <string name="empty_removed">还没有卸载记录</string>
+    <string name="empty_search">没有匹配的结果</string>
+</resources>

@@ -1,0 +1,71 @@
+# 卸载保数据（KeepData）
+
+Android 上实现「卸载应用但保留数据」，重装同一包名的应用后数据自动回来 —— 类似 iOS 的「卸载 App」。
+权限通过 **Shizuku** 借用（就是 adb shell 的那套权限），不需要 root。界面用 Material Design 3。
+
+## 它是怎么做到的
+
+应用的数据放在 `/data/data/<包名>`（登录状态、设置、数据库、文件）。
+`pm uninstall -k` 只删应用本体，不动这个目录：
+
+    pm uninstall -k --user 0 com.example.app
+
+重装同包名应用时，系统会把旧数据接回去。这条命令普通应用没权限跑，
+所以本应用用 Shizuku 在 **shell(uid 2000) 身份**的独立进程里执行它
+（见 `ShellService`，Shizuku 会把这个类加载到一个 uid=2000 的进程里）。
+
+## 界面
+
+- Material 3 + Material You：Android 12 及以上跟随系统壁纸取色（`DynamicColors`），其余版本用内置蓝色调
+- MaterialToolbar、MaterialCardView 状态卡、TextInputLayout 搜索框、TabLayout 切换、BottomSheetDialog 操作面板、MaterialAlertDialogBuilder 确认弹窗、Snackbar 提示、CircularProgressIndicator 进度
+- 亮 / 暗色都做了，用的是 M3 的 color role（primary / surface / outline …）
+
+## 使用
+
+1. 装 [Shizuku](https://shizuku.rikka.app/download/)（需要 Shizuku 13 及以上）。
+2. 启动 Shizuku：
+   - Android 11+：开发者选项 → 无线调试 → 配对后，在 Shizuku 里「通过无线调试启动」；
+   - 或者用电脑执行 `adb shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh`。
+3. 打开本应用，点「授权」。
+4. 点应用 → 底部面板里选「卸载（保留数据）」，或「备份安装包并卸载」。
+5. 「已卸载」页能看到记录，有安装包备份的直接点「重新安装」。
+
+## 编译
+
+用 Android Studio（Ladybug 2024.2.1 或更新）打开根目录即可；命令行：
+
+    ./gradlew assembleDebug
+    # 产物：app/build/outputs/apk/debug/app-debug.apk
+
+- AGP 8.5.2 / Gradle 8.7 / JDK 17 / compileSdk 34 / minSdk 26
+- 依赖：Material 1.12.0、AppCompat 1.7.0、RecyclerView 1.3.2，以及 Shizuku api + provider
+- 国内网络下载依赖慢，可以把 `settings.gradle` 里注释掉的阿里云镜像打开。
+
+## 注意
+
+- **数据不是绝对安全**：部分系统的「空间清理 / 存储管理」会把已卸载应用留下的数据当垃圾清掉。
+  重要的东西请在卸载前自己备份。
+- 手机重启后 Shizuku 要重新启动一次，本应用会显示「Shizuku 未运行」。
+- 系统应用只能对当前用户卸载，可能只卸掉更新，也可能直接失败，失败时会把 `pm` 的原始输出显示出来。
+- 用不同签名重装同名应用也能读到旧数据（Android 不校验），只安装可信来源。
+- 卸载后数据目录还在，但「应用信息」里已经看不到它了，需要靠本应用的记录来找回。
+- 改了 `ShellService` 的代码后，把 `app/build.gradle` 里的 `versionCode` 加 1，
+  否则 Shizuku 可能继续用旧的用户服务进程。
+
+## 备选：不用这个 App，直接命令行
+
+    adb shell pm uninstall -k --user 0 com.example.app
+
+## 目录
+
+    app/src/main/java/com/keepdata/app/
+      App.java              动态取色（Material You）
+      MainActivity.java     界面与流程（M3 组件）
+      ShellClient.java      绑定 Shizuku 用户服务、发命令
+      ShellService.java     跑在 shell 进程里的 Binder，执行 pm 命令
+      ShizukuBridge.java    状态判断与授权
+      AppRepository.java    读取已安装应用
+      RecordStore.java      已卸载记录（SharedPreferences）
+      ApkBackup.java        安装包（含 split）备份与还原
+      AppListAdapter.java / RemovedAdapter.java   RecyclerView 适配器
+      RemovedRecord.java / AppEntry.java / Ui.java
