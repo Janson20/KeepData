@@ -55,14 +55,15 @@ public final class WebDavConfig {
         if (url == null || url.trim().isEmpty()) {
             return null;
         }
-        return new WebDavClient(url, user(context), pass(context), insecure(context));
+        return new WebDavClient(context, url, user(context), pass(context), insecure(context));
     }
 
     /** 不管开关，用给定值建客户端（设置页测试连接用）。 */
-    public static WebDavClient build(String url, String user, String pass, boolean insecure) {
+    public static WebDavClient build(Context context, String url, String user, String pass,
+                                     boolean insecure) {
         if (url == null || url.trim().isEmpty()) {
             return null;
         }
-        return new WebDavClient(url, user, pass, insecure);
+        return new WebDavClient(context, url, user, pass, insecure);
     }
 }

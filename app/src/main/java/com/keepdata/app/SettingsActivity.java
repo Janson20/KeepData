@@ -139,7 +139,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void testConnection() {
         save();
         final WebDavClient client = WebDavConfig.build(
-                text(etUrl), text(etUser), text(etPass), switchInsecure.isChecked());
+                this, text(etUrl), text(etUser), text(etPass), switchInsecure.isChecked());
         if (client == null) {
             tvStatus.setText("先把服务器地址填上");
             return;

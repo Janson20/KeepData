@@ -1,16 +1,20 @@
 package com.keepdata.app;
 
+import android.content.Context;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import okhttp3.Call;
 import okhttp3.Credentials;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -18,6 +22,9 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.BufferedSink;
+import okio.Okio;
+import okio.Source;
 
 /**
  * 够用就好的 WebDAV 客户端：MKCOL 建目录、PUT 上传、GET 下载、DELETE 删除。
@@ -25,22 +32,32 @@ import okhttp3.ResponseBody;
  */
 public class WebDavClient {
 
+    /** 上传进度回调，可能来自网络线程 */
+    public interface ProgressListener {
+        void onProgress(long uploaded, long total);
+    }
+
     private static final MediaType OCTET = MediaType.parse("application/octet-stream");
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
+    private final Context context;
     private final OkHttpClient http;
     private final String base;
     private final String auth;
+    private volatile Call currentCall;
 
-    public WebDavClient(String baseUrl, String user, String pass, boolean insecure) {
+    public WebDavClient(Context context, String baseUrl, String user, String pass, boolean insecure) {
+        this.context = context == null ? null : context.getApplicationContext();
         this.base = trim(baseUrl);
         String u = user == null ? "" : user.trim();
         this.auth = u.isEmpty() ? null : Credentials.basic(u, pass == null ? "" : pass);
 
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
-                .writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                // 整个请求的上限，防止卡在半死不活的连接上
+                .callTimeout(10, TimeUnit.MINUTES)
                 .followRedirects(true);
         if (insecure) {
             trustAll(builder);
@@ -50,6 +67,14 @@ public class WebDavClient {
 
     public String baseUrl() {
         return base;
+    }
+
+    /** 中止当前请求（用户点取消时用） */
+    public void cancel() {
+        Call call = currentCall;
+        if (call != null) {
+            call.cancel();
+        }
     }
 
     private static String trim(String url) {
@@ -74,6 +99,24 @@ public class WebDavClient {
         return builder;
     }
 
+    private Response execute(Request request) throws IOException {
+        Call call = http.newCall(request);
+        currentCall = call;
+        long start = System.currentTimeMillis();
+        try {
+            Response response = call.execute();
+            LogFile.write(context, request.method() + " " + request.url().encodedPath()
+                    + " -> " + response.code() + " (" + (System.currentTimeMillis() - start) + "ms)");
+            return response;
+        } catch (IOException e) {
+            LogFile.write(context, request.method() + " " + request.url().encodedPath()
+                    + " -> " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            throw e;
+        } finally {
+            currentCall = null;
+        }
+    }
+
     /** 逐级在已有目录下建子目录，path 用 / 分隔。 */
     public void ensureCollection(String path) throws IOException {
         StringBuilder sb = new StringBuilder();
@@ -93,7 +136,7 @@ public class WebDavClient {
         Request request = request(path)
                 .method("MKCOL", RequestBody.create(OCTET, new byte[0]))
                 .build();
-        try (Response response = http.newCall(request).execute()) {
+        try (Response response = execute(request)) {
             int code = response.code();
             // 201 新建成功；200/204/405 表示已经有了
             if (code == 201 || code == 200 || code == 204 || code == 405) {
@@ -104,7 +147,7 @@ public class WebDavClient {
                 Request retry = request(path + "/")
                         .method("MKCOL", RequestBody.create(OCTET, new byte[0]))
                         .build();
-                try (Response second = http.newCall(retry).execute()) {
+                try (Response second = execute(retry)) {
                     int retryCode = second.code();
                     if (retryCode == 201 || retryCode == 200 || retryCode == 204
                             || retryCode == 405 || (retryCode >= 300 && retryCode < 400)) {
@@ -119,15 +162,22 @@ public class WebDavClient {
     }
 
     public void put(String path, File file) throws IOException {
-        Request request = request(path).put(RequestBody.create(OCTET, file)).build();
-        try (Response response = http.newCall(request).execute()) {
+        put(path, file, null);
+    }
+
+    public void put(String path, File file, ProgressListener listener) throws IOException {
+        RequestBody body = listener == null
+                ? RequestBody.create(OCTET, file)
+                : new ProgressBody(file, listener);
+        Request request = request(path).put(body).build();
+        try (Response response = execute(request)) {
             checkWritable(response, "上传 " + path);
         }
     }
 
     public void putText(String path, String text) throws IOException {
         Request request = request(path).put(RequestBody.create(JSON, text)).build();
-        try (Response response = http.newCall(request).execute()) {
+        try (Response response = execute(request)) {
             checkWritable(response, "上传 " + path);
         }
     }
@@ -151,7 +201,7 @@ public class WebDavClient {
     /** 读文本文件，404 返回 null。 */
     public String getText(String path) throws IOException {
         Request request = request(path).get().build();
-        try (Response response = http.newCall(request).execute()) {
+        try (Response response = execute(request)) {
             if (response.code() == 404) {
                 return null;
             }
@@ -165,7 +215,7 @@ public class WebDavClient {
 
     public void get(String path, File target) throws IOException {
         Request request = request(path).get().build();
-        try (Response response = http.newCall(request).execute()) {
+        try (Response response = execute(request)) {
             if (!response.isSuccessful()) {
                 throw new IOException("下载 " + path + " 失败 -> " + response.code());
             }
@@ -191,7 +241,7 @@ public class WebDavClient {
 
     public void delete(String path) throws IOException {
         Request request = request(path).delete().build();
-        try (Response response = http.newCall(request).execute()) {
+        try (Response response = execute(request)) {
             int code = response.code();
             if (code >= 200 && code < 300 || code == 404) {
                 return;
@@ -205,6 +255,42 @@ public class WebDavClient {
         String probe = "keepdata-probe.txt";
         putText(probe, "ok");
         delete(probe);
+    }
+
+    /** 带进度和取消的上传体 */
+    private static final class ProgressBody extends RequestBody {
+        private final File file;
+        private final ProgressListener listener;
+
+        ProgressBody(File file, ProgressListener listener) {
+            this.file = file;
+            this.listener = listener;
+        }
+
+        @Override
+        public MediaType contentType() {
+            return OCTET;
+        }
+
+        @Override
+        public long contentLength() {
+            return file.length();
+        }
+
+        @Override
+        public void writeTo(BufferedSink sink) throws IOException {
+            long total = file.length();
+            long written = 0L;
+            try (Source source = Okio.source(file)) {
+                long read;
+                while ((read = source.read(sink.buffer(), 64 * 1024)) != -1) {
+                    sink.emitCompleteSegments();
+                    written += read;
+                    listener.onProgress(written, total);
+                }
+            }
+            sink.flush();
+        }
     }
 
     private static void trustAll(OkHttpClient.Builder builder) {

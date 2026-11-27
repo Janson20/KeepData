@@ -30,18 +30,21 @@ public class ShellClient {
         }
     }
 
+    private final Context context;
     private final Shizuku.UserServiceArgs args;
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             binder = service;
             bound = true;
+            LogFile.write(context, "shell connected");
             notifyChanged();
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
             binder = null;
+            LogFile.write(context, "shell disconnected");
             notifyChanged();
         }
     };
@@ -51,6 +54,7 @@ public class ShellClient {
     private Listener listener;
 
     public ShellClient(Context context) {
+        this.context = context.getApplicationContext();
         args = new Shizuku.UserServiceArgs(
                 new ComponentName(context.getPackageName(), ShellService.class.getName()))
                 .tag("keepdata-shell")
@@ -86,8 +90,10 @@ public class ShellClient {
         try {
             Shizuku.bindUserService(args, connection);
             bound = true;
-        } catch (Throwable ignored) {
+            LogFile.write(context, "bind user service");
+        } catch (Throwable t) {
             // Shizuku 未运行 / 未授权时会抛异常，下一次刷新再试
+            LogFile.write(context, "bind user service failed: " + t);
         }
     }
 

@@ -30,12 +30,29 @@ public final class BackupSync {
     public static BackupIndex.Item upload(Context context, WebDavClient client,
                                           String pkg, String label, String version,
                                           List<File> files) throws IOException {
+        return upload(context, client, pkg, label, version, files, null);
+    }
+
+    public static BackupIndex.Item upload(Context context, WebDavClient client,
+                                          String pkg, String label, String version,
+                                          List<File> files,
+                                          WebDavClient.ProgressListener listener) throws IOException {
         String dir = "apk/" + pkg;
         client.ensureCollection(dir);
 
+        long totalBytes = 0L;
+        for (File file : files) {
+            totalBytes += file.length();
+        }
+        long uploadedBefore = 0L;
+
         List<String> names = new ArrayList<>();
         for (File file : files) {
-            client.put(dir + "/" + file.getName(), file);
+            final long offset = uploadedBefore;
+            final long total = totalBytes;
+            client.put(dir + "/" + file.getName(), file, listener == null ? null
+                    : (uploaded, ignored) -> listener.onProgress(offset + uploaded, total));
+            uploadedBefore += file.length();
             names.add(file.getName());
         }
 

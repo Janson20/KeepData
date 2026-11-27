@@ -58,7 +58,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private static final int PER_USER_RANGE = 100000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // 多线程：上传/下载卡住时不能把列表加载也堵死
+    private final ExecutorService io = Executors.newFixedThreadPool(3);
 
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<AppEntry> shownApps = new ArrayList<>();
@@ -101,6 +102,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private int tab = 0;
     private String query = "";
     private int bindRetries = 0;
+    private String lastStateLog;
 
     private Map<String, Long> dataSizes = new HashMap<>();
     private final Map<String, Long> backupSizes = new HashMap<>();
@@ -202,6 +204,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         } catch (Throwable ignored) {
         }
 
+        LogFile.write(this, "app start v" + BuildConfig.VERSION_NAME);
         setTab(0);
         loadInstalledApps();
         refreshShizuku();
@@ -335,6 +338,11 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                     desc = "连接超时，点「刷新」再试一次。";
                 }
                 break;
+        }
+
+        if (!state.name().equals(lastStateLog)) {
+            lastStateLog = state.name();
+            LogFile.write(this, "shizuku " + state + " shellReady=" + shell.isReady());
         }
 
         dotState.setBackgroundTintList(ColorStateList.valueOf(getColor(colorRes)));
@@ -703,6 +711,14 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         container.addView(row);
     }
 
+    private static long totalSize(List<File> files) {
+        long total = 0L;
+        for (File file : files) {
+            total += file.length();
+        }
+        return total;
+    }
+
     private void loadCloudState() {
         if (!WebDavConfig.isConfigured(this) || cloudLoading) {
             return;
@@ -742,17 +758,25 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
 
-        final AlertDialog progress = showProgress("正在上传…");
+        final Progress progress = showProgress("正在上传…", true, client::cancel);
+        LogFile.write(this, "upload start " + record.pkg + " files=" + files.size()
+                + " bytes=" + totalSize(files) + " -> " + client.baseUrl());
+
         io.execute(() -> {
             String error = null;
+            long start = System.currentTimeMillis();
             try {
-                BackupSync.upload(this, client, record.pkg, record.label, record.version, files);
+                BackupSync.upload(this, client, record.pkg, record.label, record.version, files,
+                        (uploaded, size) -> main.post(() -> progress.setText(
+                                "正在上传 " + Ui.formatSize(uploaded) + " / " + Ui.formatSize(size))));
                 if (WebDavConfig.deleteLocal(this)) {
                     ApkBackup.delete(this, record.pkg);
                 }
             } catch (Throwable t) {
                 error = Ui.error(t);
             }
+            LogFile.write(this, "upload end " + record.pkg + " error=" + error
+                    + " cost=" + (System.currentTimeMillis() - start) + "ms");
             final String finalError = error;
             main.post(() -> {
                 progress.dismiss();
@@ -805,7 +829,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         }
 
         boolean upload = WebDavConfig.isConfigured(this);
-        final AlertDialog progress = showProgress(!backupFirst ? "正在卸载…"
+        final Progress progress = showProgress(!backupFirst ? "正在卸载…"
                 : upload ? "正在备份并上传…" : "正在备份并卸载…");
         // UserHandle.getUserId() 是 @hide 的系统 API，公开 SDK 里编译不过；
         // AOSP 的实现就是 uid / PER_USER_RANGE，这里用公开 API 等价实现。
@@ -841,6 +865,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             } catch (Throwable t) {
                 error = String.valueOf(t);
             }
+            LogFile.write(this, "uninstall " + entry.pkg + " ok=" + success
+                    + " uploaded=" + uploaded + " error=" + error
+                    + " out=" + (output == null ? "" : output.trim()));
 
             final String finalError = error;
             final String finalOutput = output;
@@ -909,7 +936,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
 
-        final AlertDialog progress = showProgress(canDownload ? "正在下载并安装…" : "正在重新安装…");
+        final Progress progress = showProgress(canDownload ? "正在下载并安装…" : "正在重新安装…");
 
         io.execute(() -> {
             String error = null;
@@ -942,6 +969,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             } catch (Throwable t) {
                 error = String.valueOf(t);
             }
+            LogFile.write(this, "install " + record.pkg + " ok=" + success
+                    + " error=" + error + " out=" + (output == null ? "" : output.trim()));
 
             final String finalError = error;
             final String finalOutput = output;
@@ -1018,15 +1047,51 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
 
     // ------------------------------------------------------------------ misc
 
-    private AlertDialog showProgress(String message) {
+    private static final class Progress {
+        final AlertDialog dialog;
+        final TextView text;
+
+        Progress(AlertDialog dialog, TextView text) {
+            this.dialog = dialog;
+            this.text = text;
+        }
+
+        void setText(String message) {
+            if (text != null) {
+                text.setText(message);
+            }
+        }
+
+        void dismiss() {
+            try {
+                dialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private Progress showProgress(String message) {
+        return showProgress(message, false, null);
+    }
+
+    private Progress showProgress(String message, boolean cancelable, Runnable onCancel) {
         View view = getLayoutInflater().inflate(R.layout.dialog_progress, null);
-        ((TextView) view.findViewById(R.id.tv_progress)).setText(message);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setView(view)
-                .setCancelable(false)
-                .create();
+        TextView text = view.findViewById(R.id.tv_progress);
+        text.setText(message);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this).setView(view);
+        if (cancelable) {
+            builder.setCancelable(true);
+            builder.setNegativeButton("取消", (dialog, which) -> {
+                if (onCancel != null) {
+                    onCancel.run();
+                }
+            });
+        } else {
+            builder.setCancelable(false);
+        }
+        AlertDialog dialog = builder.create();
         dialog.show();
-        return dialog;
+        return new Progress(dialog, text);
     }
 
     private void showFailure(String title, String detail) {
