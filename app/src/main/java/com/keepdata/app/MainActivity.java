@@ -796,8 +796,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         }
         if (backupFirst) {
             message.append(WebDavConfig.isConfigured(this)
-                    ? "\n\n会先备份安装包并上传到 WebDAV，本地不留。"
-                    : "\n\n会先把安装包备份到本应用的私有目录。");
+                    ? "\n\n会加入任务队列：先备份安装包并上传到 WebDAV，再卸载，本地不留。"
+                    : "\n\n会加入任务队列：先备份安装包，再卸载。");
         }
 
         new MaterialAlertDialogBuilder(this)
@@ -815,35 +815,23 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
 
-        boolean upload = WebDavConfig.isConfigured(this);
-        final Progress progress = showProgress(!backupFirst ? "正在卸载…"
-                : upload ? "正在备份并上传…" : "正在备份并卸载…");
-        // UserHandle.getUserId() 是 @hide 的系统 API，公开 SDK 里编译不过；
-        // AOSP 的实现就是 uid / PER_USER_RANGE，这里用公开 API 等价实现。
+        if (backupFirst) {
+            // 备份 + 上传比较慢，整条流程交给任务队列，不挡前台
+            ensureNotificationPermission();
+            TaskQueue.Item item = TaskQueue.get(this).enqueueUninstall(
+                    entry.pkg, entry.label, entry.version, true, keepData);
+            Ui.snack(root, item == null ? "已经在队列里了" : "已加入任务队列，进度看通知");
+            return;
+        }
+
+        final Progress progress = showProgress("正在卸载…");
         final int userId = Process.myUid() / PER_USER_RANGE;
 
         io.execute(() -> {
             String error = null;
             String output = "";
             boolean success = false;
-            boolean uploaded = false;
-            String uploadNote = null;
             try {
-                if (backupFirst) {
-                    List<File> local = ApkBackup.backup(this, entry.pkg);
-                    WebDavClient dav = WebDavConfig.client(this);
-                    if (dav != null) {
-                        try {
-                            BackupSync.upload(this, dav, entry.pkg, entry.label, entry.version, local);
-                            uploaded = true;
-                            if (WebDavConfig.deleteLocal(this)) {
-                                ApkBackup.delete(this, entry.pkg);
-                            }
-                        } catch (Throwable t) {
-                            uploadNote = "上传失败，安装包留在本地：" + Ui.error(t);
-                        }
-                    }
-                }
                 String command = "pm uninstall " + (keepData ? "-k " : "")
                         + "--user " + userId + " " + entry.pkg + " 2>&1";
                 ShellClient.Result result = shell.exec(command);
@@ -853,22 +841,16 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 error = String.valueOf(t);
             }
             LogFile.write(this, "uninstall " + entry.pkg + " ok=" + success
-                    + " uploaded=" + uploaded + " error=" + error
-                    + " out=" + (output == null ? "" : output.trim()));
+                    + " error=" + error + " out=" + (output == null ? "" : output.trim()));
 
             final String finalError = error;
             final String finalOutput = output;
             final boolean finalSuccess = success;
-            final boolean finalUploaded = uploaded;
-            final String finalUploadNote = uploadNote;
             main.post(() -> {
                 progress.dismiss();
                 if (finalSuccess) {
                     if (keepData) {
-                        if (finalUploaded) {
-                            cloudPkgs.add(entry.pkg);
-                        }
-                        boolean backedUp = finalUploaded || !ApkBackup.existing(this, entry.pkg).isEmpty();
+                        boolean backedUp = !ApkBackup.existing(this, entry.pkg).isEmpty();
                         store.add(new RemovedRecord(entry.pkg, entry.label, entry.version,
                                 backedUp, System.currentTimeMillis()));
                     }
@@ -876,13 +858,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                     applyFilter();
                     statsLoaded = false;
                     loadStorageStats();
-                    if (finalUploadNote != null) {
-                        Ui.snack(root, finalUploadNote);
-                    } else if (finalUploaded) {
-                        Ui.snack(root, "已卸载，安装包已传到 WebDAV");
-                    } else {
-                        Ui.snack(root, keepData ? "已卸载，数据已保留" : "已彻底卸载");
-                    }
+                    Ui.snack(root, keepData ? "已卸载，数据已保留" : "已彻底卸载");
                     if (keepData) {
                         TabLayout.Tab removedTab = tabs.getTabAt(1);
                         if (removedTab != null) {

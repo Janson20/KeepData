@@ -19,7 +19,7 @@ import java.util.concurrent.Executors;
 public final class TaskQueue {
 
     public enum Type {
-        UPLOAD, INSTALL
+        UPLOAD, INSTALL, UNINSTALL
     }
 
     public enum State {
@@ -32,6 +32,10 @@ public final class TaskQueue {
         public final String label;
         public final String version;
         public final long addedAt;
+        /** UNINSTALL 专用：卸载前备份安装包 */
+        public final boolean backup;
+        /** UNINSTALL 专用：卸载时保留数据 */
+        public final boolean keepData;
         public volatile State state = State.WAITING;
         public volatile String stage;
         public volatile long done;
@@ -39,11 +43,18 @@ public final class TaskQueue {
         public volatile String error;
 
         Item(Type type, String pkg, String label, String version, long addedAt) {
+            this(type, pkg, label, version, addedAt, false, true);
+        }
+
+        Item(Type type, String pkg, String label, String version, long addedAt,
+             boolean backup, boolean keepData) {
             this.type = type;
             this.pkg = pkg;
             this.label = label;
             this.version = version;
             this.addedAt = addedAt;
+            this.backup = backup;
+            this.keepData = keepData;
         }
     }
 
@@ -107,6 +118,22 @@ public final class TaskQueue {
             return null;
         }
         Item item = new Item(type, pkg, label, version, System.currentTimeMillis());
+        items.add(0, item);
+        persist();
+        notifyChanged();
+        QueueService.start(context);
+        startWorker();
+        return item;
+    }
+
+    /** 备份 + 卸载 + 上传，整个过程放后台，别挡前台 */
+    public Item enqueueUninstall(String pkg, String label, String version,
+                                 boolean backup, boolean keepData) {
+        if (contains(pkg, Type.UNINSTALL)) {
+            return null;
+        }
+        Item item = new Item(Type.UNINSTALL, pkg, label, version,
+                System.currentTimeMillis(), backup, keepData);
         items.add(0, item);
         persist();
         notifyChanged();
@@ -230,15 +257,18 @@ public final class TaskQueue {
 
             final Item task = next;
             task.state = State.RUNNING;
-            task.stage = task.type == Type.UPLOAD ? "上传中" : "准备中";
+            task.stage = task.type == Type.UPLOAD ? "上传中"
+                    : task.type == Type.INSTALL ? "准备中" : "备份中";
             notifyChanged();
             LogFile.write(context, "task start " + task.type + " " + task.pkg);
 
             try {
                 if (task.type == Type.UPLOAD) {
                     runUpload(task);
-                } else {
+                } else if (task.type == Type.INSTALL) {
                     runInstall(task);
+                } else {
+                    runUninstall(task);
                 }
                 task.state = State.DONE;
                 LogFile.write(context, "task done " + task.type + " " + task.pkg);
@@ -341,6 +371,65 @@ public final class TaskQueue {
         return targets;
     }
 
+    /** 备份 → 卸载 → 上传，都在后台跑；上传失败不影响卸载结果 */
+    private void runUninstall(Item task) throws Exception {
+        if (!ensureShell()) {
+            throw new java.io.IOException("Shizuku 没连上，连上后重试");
+        }
+
+        List<File> local = null;
+        if (task.backup) {
+            task.stage = "备份中";
+            notifyChanged();
+            local = ApkBackup.backup(context, task.pkg);
+        }
+
+        task.stage = "卸载中";
+        notifyChanged();
+        int userId = android.os.Process.myUid() / 100000;
+        String command = "pm uninstall " + (task.keepData ? "-k " : "")
+                + "--user " + userId + " " + task.pkg + " 2>&1";
+        ShellClient.Result result = shell.exec(command);
+        if (!result.ok()) {
+            throw new java.io.IOException(result.output == null || result.output.trim().isEmpty()
+                    ? "卸载失败" : result.output.trim());
+        }
+
+        boolean uploaded = false;
+        if (local != null && !local.isEmpty() && WebDavConfig.isConfigured(context)) {
+            WebDavClient client = WebDavConfig.client(context);
+            if (client != null) {
+                long total = 0L;
+                for (File file : local) {
+                    total += file.length();
+                }
+                task.stage = "上传中";
+                task.total = total;
+                notifyChanged();
+                try {
+                    BackupSync.upload(context, client, task.pkg, task.label, task.version, local,
+                            (done, size) -> {
+                                task.done = done;
+                                task.total = size;
+                                notifyChanged();
+                            });
+                    uploaded = true;
+                    if (WebDavConfig.deleteLocal(context)) {
+                        ApkBackup.delete(context, task.pkg);
+                    }
+                } catch (Throwable t) {
+                    // 上传失败不影响卸载，本地备份还在
+                    LogFile.write(context, "uninstall upload failed " + task.pkg
+                            + ": " + Ui.error(t));
+                }
+            }
+        }
+
+        boolean backedUp = uploaded || !ApkBackup.existing(context, task.pkg).isEmpty();
+        new RecordStore(context).add(new RemovedRecord(task.pkg, task.label, task.version,
+                backedUp, System.currentTimeMillis()));
+    }
+
     private static String buildInstallCommand(List<String> paths) {
         StringBuilder command = new StringBuilder();
         if (paths.size() == 1) {
@@ -385,6 +474,8 @@ public final class TaskQueue {
                 }
                 JSONObject o = new JSONObject();
                 o.put("type", item.type.name());
+                o.put("backup", item.backup);
+                o.put("keepData", item.keepData);
                 o.put("pkg", item.pkg);
                 o.put("label", item.label);
                 o.put("version", item.version);
@@ -412,10 +503,12 @@ public final class TaskQueue {
                 if (o == null) {
                     continue;
                 }
-                Type type = Type.INSTALL.name().equals(o.optString("type"))
-                        ? Type.INSTALL : Type.UPLOAD;
+                String typeName = o.optString("type", Type.UPLOAD.name());
+                Type type = Type.UNINSTALL.name().equals(typeName) ? Type.UNINSTALL
+                        : Type.INSTALL.name().equals(typeName) ? Type.INSTALL : Type.UPLOAD;
                 Item item = new Item(type, o.optString("pkg"), o.optString("label"),
-                        o.optString("version"), o.optLong("addedAt"));
+                        o.optString("version"), o.optLong("addedAt"),
+                        o.optBoolean("backup", false), o.optBoolean("keepData", true));
                 item.state = State.FAILED.name().equals(o.optString("state"))
                         ? State.FAILED : State.WAITING;
                 item.error = o.optString("error", null);
