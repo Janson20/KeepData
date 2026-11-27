@@ -3,6 +3,7 @@ package com.keepdata.app;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -11,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> {
 
@@ -22,6 +24,7 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
     private final OnItemClickListener listener;
     private Map<String, Long> dataSizes = Collections.emptyMap();
     private Map<String, Long> backupSizes = Collections.emptyMap();
+    private Set<String> cloudPackages = Collections.emptySet();
 
     public RemovedAdapter(List<RemovedRecord> items, OnItemClickListener listener) {
         this.items = items;
@@ -38,6 +41,11 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
         notifyDataSetChanged();
     }
 
+    /** 已经在 WebDAV 上的包名 */
+    public void setCloudPackages(Set<String> packages) {
+        this.cloudPackages = packages == null ? Collections.emptySet() : packages;
+    }
+
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -49,8 +57,11 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         RemovedRecord record = items.get(position);
+        boolean cloud = cloudPackages.contains(record.pkg);
+
         holder.name.setText(record.label);
-        holder.chip.setText(record.backedUp ? "有安装包" : "无备份");
+        holder.cloud.setVisibility(cloud ? View.VISIBLE : View.GONE);
+        holder.chip.setText(cloud ? "已上传" : record.backedUp ? "仅本地" : "无备份");
         holder.pkg.setText(record.pkg);
 
         StringBuilder meta = new StringBuilder(Ui.formatTime(record.time)).append(" 卸载");
@@ -81,6 +92,7 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
         final TextView chip;
         final TextView pkg;
         final TextView meta;
+        final ImageView cloud;
 
         Holder(@NonNull View itemView) {
             super(itemView);
@@ -88,6 +100,7 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
             chip = itemView.findViewById(R.id.r_chip);
             pkg = itemView.findViewById(R.id.r_pkg);
             meta = itemView.findViewById(R.id.r_meta);
+            cloud = itemView.findViewById(R.id.r_cloud);
         }
     }
 }

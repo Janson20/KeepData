@@ -41,8 +41,10 @@ import com.google.android.material.textfield.TextInputEditText;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -105,6 +107,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private View cardState;
     private LinearLayout cardContent;
     private SharedPreferences filters;
+    private Set<String> cloudPkgs = new HashSet<>();
+    private boolean cloudLoading = false;
     private boolean showSystem = false;
     private boolean showFramework = false;
     private boolean appsLoading = true;
@@ -208,6 +212,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         super.onResume();
         store.migrateIfNeeded();
         refreshShizuku();
+        loadCloudState();
         pruneRestored();
         maybePromptStorage();
     }
@@ -462,6 +467,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         for (RemovedRecord record : removed) {
             backupSizes.put(record.pkg, ApkBackup.totalSize(this, record.pkg));
         }
+        removedAdapter.setCloudPackages(cloudPkgs);
         removedAdapter.setBackupSizes(backupSizes);
         updateStats();
         updateEmpty();
@@ -651,6 +657,14 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                         doReinstall(record);
                     });
         }
+        if (WebDavConfig.isConfigured(this) && !cloudPkgs.contains(record.pkg) && !files.isEmpty()) {
+            addAction(container, R.drawable.ic_cloud_upload, "上传到 WebDAV",
+                    WebDavConfig.deleteLocal(this) ? "上传后删掉本地那份" : null,
+                    () -> {
+                        sheet.dismiss();
+                        uploadRecord(record);
+                    });
+        }
         addAction(container, R.drawable.ic_copy, "复制包名", null,
                 () -> {
                     sheet.dismiss();
@@ -687,6 +701,71 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         }
         row.setOnClickListener(v -> action.run());
         container.addView(row);
+    }
+
+    private void loadCloudState() {
+        if (!WebDavConfig.isConfigured(this) || cloudLoading) {
+            return;
+        }
+        cloudLoading = true;
+        io.execute(() -> {
+            Set<String> packages = new HashSet<>();
+            try {
+                WebDavClient client = WebDavConfig.client(this);
+                if (client != null) {
+                    BackupIndex index = BackupSync.fetchIndex(client);
+                    for (BackupIndex.Item item : index.items) {
+                        packages.add(item.pkg);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            final Set<String> result = packages;
+            main.post(() -> {
+                cloudLoading = false;
+                cloudPkgs = result;
+                applyFilter();
+            });
+        });
+    }
+
+    /** 手动把本地备份传上去（老记录、或上次上传失败时用） */
+    private void uploadRecord(RemovedRecord record) {
+        final List<File> files = ApkBackup.existing(this, record.pkg);
+        if (files.isEmpty()) {
+            Ui.snack(root, "本地没有安装包了，没法上传");
+            return;
+        }
+        final WebDavClient client = WebDavConfig.client(this);
+        if (client == null) {
+            Ui.snack(root, "先在设置里启用 WebDAV");
+            return;
+        }
+
+        final AlertDialog progress = showProgress("正在上传…");
+        io.execute(() -> {
+            String error = null;
+            try {
+                BackupSync.upload(this, client, record.pkg, record.label, record.version, files);
+                if (WebDavConfig.deleteLocal(this)) {
+                    ApkBackup.delete(this, record.pkg);
+                }
+            } catch (Throwable t) {
+                error = Ui.error(t);
+            }
+            final String finalError = error;
+            main.post(() -> {
+                progress.dismiss();
+                if (finalError != null) {
+                    showFailure("上传失败", finalError);
+                    return;
+                }
+                cloudPkgs.add(record.pkg);
+                applyFilter();
+                Ui.snack(root, WebDavConfig.deleteLocal(this)
+                        ? "已上传，本地安装包已删除" : "已上传");
+            });
+        });
     }
 
     // -------------------------------------------------------------- uninstall
@@ -772,6 +851,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 progress.dismiss();
                 if (finalSuccess) {
                     if (keepData) {
+                        if (finalUploaded) {
+                            cloudPkgs.add(entry.pkg);
+                        }
                         boolean backedUp = finalUploaded || !ApkBackup.existing(this, entry.pkg).isEmpty();
                         store.add(new RemovedRecord(entry.pkg, entry.label, entry.version,
                                 backedUp, System.currentTimeMillis()));

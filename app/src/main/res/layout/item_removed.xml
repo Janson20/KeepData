@@ -35,6 +35,15 @@
                 android:maxLines="1"
                 android:textAppearance="?attr/textAppearanceTitleMedium" />
 
+            <ImageView
+                android:id="@+id/r_cloud"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginStart="6dp"
+                android:contentDescription="已上传 WebDAV"
+                android:src="@drawable/ic_cloud_done"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/r_chip"
                 android:layout_width="wrap_content"
