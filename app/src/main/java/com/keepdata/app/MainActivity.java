@@ -65,9 +65,11 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private final List<AppEntry> shownApps = new ArrayList<>();
     private final List<RemovedRecord> removed = new ArrayList<>();
 
-    private final UploadQueue.Listener queueListener = () -> main.post(() -> {
-        // 队列空下来再刷云端状态，避免每个进度事件都发网络请求
-        if (UploadQueue.get(this).pendingCount() == 0) {
+    private final TaskQueue.Listener queueListener = () -> main.post(() -> {
+        // 队列空下来再刷新，避免每个进度事件都刷新界面、发网络请求
+        if (TaskQueue.get(this).pendingCount() == 0) {
+            applyFilter();
+            loadInstalledApps();
             loadCloudState();
         }
     });
@@ -155,7 +157,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         });
 
         store = new RecordStore(this);
-        UploadQueue.get(this).addListener(queueListener);
+        TaskQueue.get(this).addListener(queueListener);
         shell = new ShellClient(this);
         shell.setListener(this);
 
@@ -224,7 +226,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         store.migrateIfNeeded();
         refreshShizuku();
         loadCloudState();
-        UploadQueue.get(this).autoEnqueue();
+        TaskQueue.get(this).autoEnqueue();
         pruneRestored();
         maybePromptStorage();
     }
@@ -237,7 +239,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             Shizuku.removeRequestPermissionResultListener(permissionListener);
         } catch (Throwable ignored) {
         }
-        UploadQueue.get(this).removeListener(queueListener);
+        TaskQueue.get(this).removeListener(queueListener);
         shell.unbind();
         io.shutdownNow();
         super.onDestroy();
@@ -751,7 +753,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         });
     }
 
-    /** 只入队，真正的上传在 UploadQueue 的后台线程里跑，不挡界面 */
+    /** 只入队，真正的上传在 TaskQueue 的后台线程里跑，不挡界面 */
     private void uploadRecord(RemovedRecord record) {
         List<File> files = ApkBackup.existing(this, record.pkg);
         if (files.isEmpty()) {
@@ -762,9 +764,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             Ui.snack(root, "先在设置里启用 WebDAV");
             return;
         }
-        UploadQueue.Item item = UploadQueue.get(this)
-                .enqueue(record.pkg, record.label, record.version);
-        Ui.snack(root, item == null ? "已经在队列里了" : "已加入上传队列");
+        TaskQueue.Item item = TaskQueue.get(this)
+                .enqueue(TaskQueue.Type.UPLOAD, record.pkg, record.label, record.version);
+        Ui.snack(root, item == null ? "已经在队列里了" : "已加入任务队列");
     }
 
     // -------------------------------------------------------------- uninstall
@@ -899,80 +901,15 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     }
 
     private void doReinstall(RemovedRecord record) {
-        final List<File> local = ApkBackup.existing(this, record.pkg);
-        final boolean canDownload = local.isEmpty() && WebDavConfig.isConfigured(this);
+        List<File> local = ApkBackup.existing(this, record.pkg);
+        boolean canDownload = local.isEmpty() && WebDavConfig.isConfigured(this);
         if (local.isEmpty() && !canDownload) {
             Ui.snack(root, "没有安装包备份");
             return;
         }
-        if (!shell.isReady()) {
-            Ui.snack(root, "Shizuku 还没就绪");
-            refreshShizuku();
-            return;
-        }
-
-        final Progress progress = showProgress(canDownload ? "正在下载并安装…" : "正在重新安装…");
-
-        io.execute(() -> {
-            String error = null;
-            String output = "";
-            boolean success = false;
-            boolean downloaded = false;
-            try {
-                List<File> files = local;
-                if (files.isEmpty()) {
-                    files = BackupSync.download(this, record.pkg);
-                    downloaded = true;
-                }
-                // 私有目录里的 apk shell 读不到，先拷到它能读的位置
-                List<File> ready = ApkBackup.forShell(this, files);
-                StringBuilder command = new StringBuilder();
-                if (ready.size() == 1) {
-                    command.append("pm install -r \"")
-                            .append(ready.get(0).getAbsolutePath())
-                            .append("\" 2>&1");
-                } else {
-                    command.append("pm install-multiple -r ");
-                    for (File file : ready) {
-                        command.append('"').append(file.getAbsolutePath()).append("\" ");
-                    }
-                    command.append("2>&1");
-                }
-                ShellClient.Result result = shell.exec(command.toString());
-                output = result.output;
-                success = result.ok();
-            } catch (Throwable t) {
-                error = String.valueOf(t);
-            }
-            LogFile.write(this, "install " + record.pkg + " ok=" + success
-                    + " error=" + error + " out=" + (output == null ? "" : output.trim()));
-
-            final String finalError = error;
-            final String finalOutput = output;
-            final boolean finalSuccess = success;
-            final boolean finalDownloaded = downloaded;
-            main.post(() -> {
-                progress.dismiss();
-                if (finalSuccess) {
-                    store.remove(record.pkg);
-                    if (finalDownloaded) {
-                        // 从云端临时拉下来的，装完就删，省空间
-                        ApkBackup.delete(this, record.pkg);
-                    }
-                    loadInstalledApps();
-                    applyFilter();
-                    statsLoaded = false;
-                    loadStorageStats();
-                    Ui.snack(root, "已重新安装，数据已恢复");
-                    TabLayout.Tab installedTab = tabs.getTabAt(0);
-                    if (installedTab != null) {
-                        installedTab.select();
-                    }
-                } else {
-                    showFailure("安装失败", finalError != null ? finalError : finalOutput);
-                }
-            });
-        });
+        TaskQueue.Item item = TaskQueue.get(this)
+                .enqueue(TaskQueue.Type.INSTALL, record.pkg, record.label, record.version);
+        Ui.snack(root, item == null ? "已经在队列里了" : "已加入任务队列，去队列页看进度");
     }
 
     // --------------------------------------------------------------- storage

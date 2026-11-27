@@ -11,14 +11,14 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
-/** 上传队列：只看排队、进度和失败原因，操作都在条目的弹窗里。 */
-public class QueueActivity extends AppCompatActivity implements UploadQueue.Listener {
+/** 任务队列：只看排队、进度和失败原因，操作都在条目的弹窗里。 */
+public class QueueActivity extends AppCompatActivity implements TaskQueue.Listener {
 
     private QueueAdapter adapter;
     private RecyclerView list;
     private TextView empty;
     private TextView subtitle;
-    private UploadQueue queue;
+    private TaskQueue queue;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -39,7 +39,7 @@ public class QueueActivity extends AppCompatActivity implements UploadQueue.List
         empty = findViewById(R.id.queue_empty);
         subtitle = findViewById(R.id.queue_subtitle);
 
-        queue = UploadQueue.get(this);
+        queue = TaskQueue.get(this);
         adapter = new QueueAdapter(this::showItemActions);
         list.setLayoutManager(new LinearLayoutManager(this));
         list.setAdapter(adapter);
@@ -76,11 +76,11 @@ public class QueueActivity extends AppCompatActivity implements UploadQueue.List
         subtitle.setText(pending == 0 ? "空闲" : "还有 " + pending + " 个在排队");
     }
 
-    private void showItemActions(UploadQueue.Item item) {
+    private void showItemActions(TaskQueue.Item item) {
         String[] actions;
-        if (item.state == UploadQueue.State.FAILED) {
+        if (item.state == TaskQueue.State.FAILED) {
             actions = new String[]{"重试", "移除"};
-        } else if (item.state == UploadQueue.State.DONE || item.state == UploadQueue.State.WAITING) {
+        } else if (item.state == TaskQueue.State.DONE || item.state == TaskQueue.State.WAITING) {
             actions = new String[]{"移除"};
         } else {
             actions = new String[]{"上传中，无法操作"};

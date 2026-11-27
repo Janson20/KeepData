@@ -13,26 +13,33 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 上传队列：点上传只入队，真正的上传在后台一条一条跑，不挡界面。
- * 进程被杀了也没关系，WAITING/FAILED 的任务会写进 queue.json，下次打开接着来。
+ * 任务队列：上传备份、下载并安装，都只入队，真正的活在后台线程一个个跑，不挡界面。
+ * 进程被杀了也没关系，WAITING/FAILED 的任务写进 queue.json，下次打开接着来。
  */
-public final class UploadQueue {
+public final class TaskQueue {
+
+    public enum Type {
+        UPLOAD, INSTALL
+    }
 
     public enum State {
-        WAITING, UPLOADING, DONE, FAILED
+        WAITING, RUNNING, DONE, FAILED
     }
 
     public static final class Item {
+        public final Type type;
         public final String pkg;
         public final String label;
         public final String version;
         public final long addedAt;
         public volatile State state = State.WAITING;
+        public volatile String stage;
         public volatile long done;
         public volatile long total;
         public volatile String error;
 
-        Item(String pkg, String label, String version, long addedAt) {
+        Item(Type type, String pkg, String label, String version, long addedAt) {
+            this.type = type;
             this.pkg = pkg;
             this.label = label;
             this.version = version;
@@ -45,26 +52,27 @@ public final class UploadQueue {
     }
 
     private static final String FILE_NAME = "queue.json";
-    private static UploadQueue instance;
+    private static TaskQueue instance;
 
     private final Context context;
     private final List<Item> items = new CopyOnWriteArrayList<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean running;
+    private ShellClient shell;
 
-    public static synchronized UploadQueue get(Context context) {
+    public static synchronized TaskQueue get(Context context) {
         if (instance == null) {
-            instance = new UploadQueue(context.getApplicationContext());
+            instance = new TaskQueue(context.getApplicationContext());
         }
         return instance;
     }
 
-    private UploadQueue(Context context) {
+    private TaskQueue(Context context) {
         this.context = context;
         restore();
         if (!items.isEmpty()) {
-            startWorker();     // 上次没跑完的任务接着来
+            startWorker();
         }
     }
 
@@ -77,28 +85,28 @@ public final class UploadQueue {
     public int pendingCount() {
         int count = 0;
         for (Item item : items) {
-            if (item.state == State.WAITING || item.state == State.UPLOADING) {
+            if (item.state == State.WAITING || item.state == State.RUNNING) {
                 count++;
             }
         }
         return count;
     }
 
-    public boolean contains(String pkg) {
+    public boolean contains(String pkg, Type type) {
         for (Item item : items) {
-            if (item.pkg.equals(pkg)
-                    && (item.state == State.WAITING || item.state == State.UPLOADING)) {
+            if (item.pkg.equals(pkg) && item.type == type
+                    && (item.state == State.WAITING || item.state == State.RUNNING)) {
                 return true;
             }
         }
         return false;
     }
 
-    public Item enqueue(String pkg, String label, String version) {
-        if (contains(pkg)) {
+    public Item enqueue(Type type, String pkg, String label, String version) {
+        if (contains(pkg, type)) {
             return null;
         }
-        Item item = new Item(pkg, label, version, System.currentTimeMillis());
+        Item item = new Item(type, pkg, label, version, System.currentTimeMillis());
         items.add(0, item);
         persist();
         notifyChanged();
@@ -107,11 +115,12 @@ public final class UploadQueue {
     }
 
     public void retry(Item item) {
-        if (item == null || item.state == State.UPLOADING) {
+        if (item == null || item.state == State.RUNNING) {
             return;
         }
         item.state = State.WAITING;
         item.error = null;
+        item.stage = null;
         item.done = 0;
         persist();
         notifyChanged();
@@ -119,7 +128,7 @@ public final class UploadQueue {
     }
 
     public void remove(Item item) {
-        if (item == null || item.state == State.UPLOADING) {
+        if (item == null || item.state == State.RUNNING) {
             return;
         }
         items.remove(item);
@@ -158,7 +167,7 @@ public final class UploadQueue {
 
     // ------------------------------------------------------------- 自动排队
 
-    /** WebDAV 配好了的话，把「本地有包、云端没有」的记录自动排进队列。 */
+    /** WebDAV 配好了的话，把「本地有包、云端没有」的记录自动排进上传队列。 */
     public void autoEnqueue() {
         if (!WebDavConfig.isConfigured(context) || !WebDavConfig.autoQueue(context)) {
             return;
@@ -173,19 +182,17 @@ public final class UploadQueue {
                 List<RemovedRecord> records = new RecordStore(context).all();
                 boolean added = false;
                 for (RemovedRecord record : records) {
-                    if (index.find(record.pkg) != null || contains(record.pkg)) {
+                    if (index.find(record.pkg) != null
+                            || contains(record.pkg, Type.UPLOAD)
+                            || ApkBackup.existing(context, record.pkg).isEmpty()) {
                         continue;
                     }
-                    if (ApkBackup.existing(context, record.pkg).isEmpty()) {
-                        continue;
-                    }
-                    Item item = new Item(record.pkg, record.label, record.version,
-                            System.currentTimeMillis());
-                    items.add(0, item);
+                    items.add(0, new Item(Type.UPLOAD, record.pkg, record.label,
+                            record.version, System.currentTimeMillis()));
                     added = true;
                 }
                 if (added) {
-                    LogFile.write(context, "auto enqueue " + items.size());
+                    LogFile.write(context, "auto enqueue uploads");
                     persist();
                     notifyChanged();
                     startWorker();
@@ -219,45 +226,120 @@ public final class UploadQueue {
                 break;
             }
 
-            final Item current = next;
-            current.state = State.UPLOADING;
+            final Item task = next;
+            task.state = State.RUNNING;
+            task.stage = task.type == Type.UPLOAD ? "上传中" : "准备中";
             notifyChanged();
-            LogFile.write(context, "queue upload start " + current.pkg);
+            LogFile.write(context, "task start " + task.type + " " + task.pkg);
 
             try {
-                List<File> files = ApkBackup.existing(context, current.pkg);
-                if (files.isEmpty()) {
-                    throw new java.io.IOException("本地安装包已不在");
+                if (task.type == Type.UPLOAD) {
+                    runUpload(task);
+                } else {
+                    runInstall(task);
                 }
-                WebDavClient client = WebDavConfig.client(context);
-                if (client == null) {
-                    throw new java.io.IOException("WebDAV 未启用");
-                }
-                long totalBytes = 0L;
-                for (File file : files) {
-                    totalBytes += file.length();
-                }
-                current.total = totalBytes;
-                BackupSync.upload(context, client, current.pkg, current.label,
-                        current.version, files, (done, total) -> {
-                            current.done = done;
-                            current.total = total;
-                            notifyChanged();
-                        });
-                if (WebDavConfig.deleteLocal(context)) {
-                    ApkBackup.delete(context, current.pkg);
-                }
-                current.state = State.DONE;
-                LogFile.write(context, "queue upload done " + current.pkg);
+                task.state = State.DONE;
+                LogFile.write(context, "task done " + task.type + " " + task.pkg);
             } catch (Throwable t) {
-                current.state = State.FAILED;
-                current.error = Ui.error(t);
-                LogFile.write(context, "queue upload failed " + current.pkg + ": " + current.error);
+                task.state = State.FAILED;
+                task.error = Ui.error(t);
+                LogFile.write(context, "task failed " + task.type + " " + task.pkg
+                        + ": " + task.error);
             }
             persist();
             notifyChanged();
         }
         running = false;
+    }
+
+    private void runUpload(Item task) throws Exception {
+        List<File> files = ApkBackup.existing(context, task.pkg);
+        if (files.isEmpty()) {
+            throw new java.io.IOException("本地安装包已不在");
+        }
+        WebDavClient client = WebDavConfig.client(context);
+        if (client == null) {
+            throw new java.io.IOException("WebDAV 未启用");
+        }
+        long totalBytes = 0L;
+        for (File file : files) {
+            totalBytes += file.length();
+        }
+        task.total = totalBytes;
+        task.stage = "上传中";
+        BackupSync.upload(context, client, task.pkg, task.label, task.version, files,
+                (done, total) -> {
+                    task.done = done;
+                    task.total = total;
+                    notifyChanged();
+                });
+        if (WebDavConfig.deleteLocal(context)) {
+            ApkBackup.delete(context, task.pkg);
+        }
+    }
+
+    private void runInstall(Item task) throws Exception {
+        List<File> files = ApkBackup.existing(context, task.pkg);
+        boolean downloaded = false;
+        if (files.isEmpty()) {
+            task.stage = "下载中";
+            notifyChanged();
+            files = BackupSync.download(context, task.pkg);
+            downloaded = true;
+        }
+
+        task.stage = "安装中";
+        notifyChanged();
+
+        if (!ensureShell()) {
+            throw new java.io.IOException("Shizuku 没连上，连上后重试");
+        }
+        List<File> ready = ApkBackup.forShell(context, files);
+        ShellClient.Result result = shell.exec(buildInstallCommand(ready));
+        if (!result.ok()) {
+            throw new java.io.IOException(result.output == null || result.output.isEmpty()
+                    ? "安装失败" : result.output.trim());
+        }
+
+        new RecordStore(context).remove(task.pkg);
+        if (downloaded) {
+            ApkBackup.delete(context, task.pkg);
+        }
+    }
+
+    private static String buildInstallCommand(List<File> files) {
+        StringBuilder command = new StringBuilder();
+        if (files.size() == 1) {
+            command.append("pm install -r \"")
+                    .append(files.get(0).getAbsolutePath())
+                    .append("\" 2>&1");
+        } else {
+            command.append("pm install-multiple -r ");
+            for (File file : files) {
+                command.append('"').append(file.getAbsolutePath()).append("\" ");
+            }
+            command.append("2>&1");
+        }
+        return command.toString();
+    }
+
+    /** 安装需要 shell 身份，绑定后最多等 5 秒。 */
+    private boolean ensureShell() {
+        if (shell == null) {
+            shell = new ShellClient(context);
+        }
+        if (shell.isReady()) {
+            return true;
+        }
+        shell.bind();
+        for (int i = 0; i < 50 && !shell.isReady(); i++) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return shell.isReady();
     }
 
     // ------------------------------------------------------------ 持久化
@@ -270,11 +352,12 @@ public final class UploadQueue {
                     continue;
                 }
                 JSONObject o = new JSONObject();
+                o.put("type", item.type.name());
                 o.put("pkg", item.pkg);
                 o.put("label", item.label);
                 o.put("version", item.version);
                 o.put("addedAt", item.addedAt);
-                o.put("state", item.state == State.UPLOADING ? State.WAITING.name() : item.state.name());
+                o.put("state", item.state == State.RUNNING ? State.WAITING.name() : item.state.name());
                 if (item.error != null) {
                     o.put("error", item.error);
                 }
@@ -297,10 +380,12 @@ public final class UploadQueue {
                 if (o == null) {
                     continue;
                 }
-                Item item = new Item(o.optString("pkg"), o.optString("label"),
+                Type type = Type.INSTALL.name().equals(o.optString("type"))
+                        ? Type.INSTALL : Type.UPLOAD;
+                Item item = new Item(type, o.optString("pkg"), o.optString("label"),
                         o.optString("version"), o.optLong("addedAt"));
-                String state = o.optString("state", State.WAITING.name());
-                item.state = State.FAILED.name().equals(state) ? State.FAILED : State.WAITING;
+                item.state = State.FAILED.name().equals(o.optString("state"))
+                        ? State.FAILED : State.WAITING;
                 item.error = o.optString("error", null);
                 items.add(item);
             }

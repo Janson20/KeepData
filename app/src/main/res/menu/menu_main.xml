@@ -16,7 +16,7 @@
 
     <item
         android:id="@+id/action_queue"
-        android:title="上传队列"
+        android:title="任务队列"
         app:showAsAction="never" />
 
     <item

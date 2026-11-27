@@ -19,7 +19,7 @@
             app:menu="@menu/menu_queue"
             app:navigationIcon="@drawable/ic_arrow_back"
             app:subtitleTextAppearance="?attr/textAppearanceBodySmall"
-            app:title="上传队列"
+            app:title="任务队列"
             app:titleTextAppearance="?attr/textAppearanceTitleLarge" />
     </com.google.android.material.appbar.AppBarLayout>
 
