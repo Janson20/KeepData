@@ -299,11 +299,18 @@ public final class TaskQueue {
         if (!ensureShell()) {
             throw new java.io.IOException("Shizuku 没连上，连上后重试");
         }
-        List<File> ready = ApkBackup.forShell(context, files);
-        ShellClient.Result result = shell.exec(buildInstallCommand(ready));
-        if (!result.ok()) {
-            throw new java.io.IOException(result.output == null || result.output.isEmpty()
-                    ? "安装失败" : result.output.trim());
+        // pm install 由 system_server 执行，它读不了 /sdcard（SELinux fuse），
+        // 所以先拷到 /data/local/tmp（shell 能写、system_server 能读）再装。
+        List<File> readable = ApkBackup.forShell(context, files);
+        List<String> staged = stageForInstall(readable, task.pkg);
+        try {
+            ShellClient.Result result = shell.exec(buildInstallCommand(staged));
+            if (!result.ok()) {
+                throw new java.io.IOException(result.output == null || result.output.isEmpty()
+                        ? "安装失败" : result.output.trim());
+            }
+        } finally {
+            shell.exec("rm -rf \"/data/local/tmp/keepdata/" + task.pkg + "\"");
         }
 
         new RecordStore(context).remove(task.pkg);
@@ -312,16 +319,36 @@ public final class TaskQueue {
         }
     }
 
-    private static String buildInstallCommand(List<File> files) {
+    /** 把 apk 拷到 /data/local/tmp/keepdata/<包名>/，返回可给 pm install 用的路径。 */
+    private List<String> stageForInstall(List<File> files, String pkg) throws Exception {
+        String dir = "/data/local/tmp/keepdata/" + pkg;
+        List<String> targets = new ArrayList<>();
         StringBuilder command = new StringBuilder();
-        if (files.size() == 1) {
-            command.append("pm install -r \"")
-                    .append(files.get(0).getAbsolutePath())
-                    .append("\" 2>&1");
+        command.append("rm -rf \"").append(dir).append("\"; ")
+                .append("mkdir -p \"").append(dir).append("\" && ");
+        for (File file : files) {
+            String target = dir + "/" + file.getName();
+            command.append("cp \"").append(file.getAbsolutePath()).append("\" \"")
+                    .append(target).append("\" && ");
+            targets.add(target);
+        }
+        command.append("chmod 644 ").append(dir).append("/*");
+
+        ShellClient.Result result = shell.exec(command + " 2>&1");
+        if (result.exitCode != 0) {
+            throw new java.io.IOException("无法准备安装包：" + result.output.trim());
+        }
+        return targets;
+    }
+
+    private static String buildInstallCommand(List<String> paths) {
+        StringBuilder command = new StringBuilder();
+        if (paths.size() == 1) {
+            command.append("pm install -r \"").append(paths.get(0)).append("\" 2>&1");
         } else {
             command.append("pm install-multiple -r ");
-            for (File file : files) {
-                command.append('"').append(file.getAbsolutePath()).append("\" ");
+            for (String path : paths) {
+                command.append('"').append(path).append("\" ");
             }
             command.append("2>&1");
         }
