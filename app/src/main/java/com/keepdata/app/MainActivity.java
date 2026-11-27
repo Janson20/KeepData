@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,6 +21,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -117,6 +119,11 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         loadingView = findViewById(R.id.loading);
         tvStats = findViewById(R.id.tv_stats);
         etSearch = findViewById(R.id.et_search);
+        tvStats.setOnClickListener(v -> {
+            if (!Store.hasPublicAccess(this)) {
+                showStorageDialog();
+            }
+        });
 
         store = new RecordStore(this);
         shell = new ShellClient(this);
@@ -181,8 +188,10 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     @Override
     protected void onResume() {
         super.onResume();
+        store.migrateIfNeeded();
         refreshShizuku();
         pruneRestored();
+        maybePromptStorage();
     }
 
     @Override
@@ -474,6 +483,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             }
             tvStats.setText(text.toString());
         }
+        if (!Store.hasPublicAccess(this)) {
+            tvStats.append("  ·  存在应用内");
+        }
     }
 
     // -------------------------------------------------------------- actions UI
@@ -679,14 +691,16 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             String output = "";
             boolean success = false;
             try {
+                // 私有目录里的 apk shell 读不到，先拷到它能读的位置
+                List<File> ready = ApkBackup.forShell(this, files);
                 StringBuilder command = new StringBuilder();
-                if (files.size() == 1) {
+                if (ready.size() == 1) {
                     command.append("pm install -r \"")
-                            .append(files.get(0).getAbsolutePath())
+                            .append(ready.get(0).getAbsolutePath())
                             .append("\" 2>&1");
                 } else {
                     command.append("pm install-multiple -r ");
-                    for (File file : files) {
+                    for (File file : ready) {
                         command.append('"').append(file.getAbsolutePath()).append("\" ");
                     }
                     command.append("2>&1");
@@ -719,6 +733,44 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 }
             });
         });
+    }
+
+    // --------------------------------------------------------------- storage
+
+    private void maybePromptStorage() {
+        if (Store.hasPublicAccess(this)) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            // Android 10 上分区存储绕不开，提示也没用
+            return;
+        }
+        if (getSharedPreferences("ui", MODE_PRIVATE).getBoolean("storage_notice", false)) {
+            return;
+        }
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("storage_notice", true).apply();
+        showStorageDialog();
+    }
+
+    private void showStorageDialog() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("数据放在哪")
+                .setMessage("现在数据在：\n" + Store.describeRoot(this) + "\n\n"
+                        + "如果这是应用私有目录，卸载本应用时记录和安装包备份会一起被删掉。\n"
+                        + "授权「所有文件访问」后改存到 /sdcard/Download/KeepData/，卸载也不删。")
+                .setNegativeButton("暂不", null)
+                .setPositiveButton("去授权", (dialog, which) -> Store.requestAccess(this))
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == Store.REQ_STORAGE) {
+            store.migrateIfNeeded();
+            applyFilter();
+        }
     }
 
     // ------------------------------------------------------------------ misc
@@ -776,7 +828,10 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 + "· 手机重启后 Shizuku 需要重新启动一次\n"
                 + "· 部分系统的「空间清理」可能清掉已卸载应用留下的数据\n"
                 + "· 换签名重装同名应用也能读到旧数据，只装可信来源\n"
-                + "· 系统应用可能只能卸载更新，或者直接失败";
+                + "· 系统应用可能只能卸载更新，或者直接失败\n\n"
+                + "数据放哪\n"
+                + "· 已授权「所有文件访问」：/sdcard/Download/KeepData/，卸载本应用也不删\n"
+                + "· 没授权：应用私有目录，卸载或清除数据会一起删掉";
         new MaterialAlertDialogBuilder(this)
                 .setTitle("说明")
                 .setMessage(text)

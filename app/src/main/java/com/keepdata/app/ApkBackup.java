@@ -20,11 +20,36 @@ public final class ApkBackup {
     }
 
     public static File dirFor(Context context, String pkg) {
-        File base = context.getExternalFilesDir(null);
-        if (base == null) {
-            base = context.getFilesDir();
+        return new File(new File(Store.root(context), "apk"), pkg);
+    }
+
+    /**
+     * shell（uid 2000）读不到应用私有目录，所以退回私有目录时，
+     * 装回之前要把 apk 复制到 /sdcard/Android/data/<包名>/ 这种它能读的地方。
+     */
+    public static List<File> forShell(Context context, List<File> files) throws IOException {
+        String privateRoot = context.getFilesDir().getAbsolutePath();
+        List<File> out = new ArrayList<>();
+        File tmp = null;
+        for (File file : files) {
+            if (!file.getAbsolutePath().startsWith(privateRoot)) {
+                out.add(file);
+                continue;
+            }
+            if (tmp == null) {
+                tmp = context.getExternalFilesDir("tmp");
+                if (tmp == null) {
+                    throw new IOException("没有可用的外部目录");
+                }
+                if (!tmp.exists() && !tmp.mkdirs()) {
+                    throw new IOException("无法创建临时目录");
+                }
+            }
+            File target = new File(tmp, file.getName());
+            copy(file, target);
+            out.add(target);
         }
-        return new File(new File(base, "apk"), pkg);
+        return out;
     }
 
     public static List<File> backup(Context context, String pkg) throws IOException {

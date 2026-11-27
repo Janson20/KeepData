@@ -14,8 +14,24 @@ android {
         versionName '1.0'
     }
 
+    // 固定测试签名：keystore 和代码放在一起，任何机器编出来的包签名都一样，
+    // 覆盖安装不会因为签名变了而失败（也不会丢已授权的 Shizuku 权限）。
+    // 这是测试钥匙，密码公开，只适合自己用，不要拿去上架。
+    signingConfigs {
+        keepdata {
+            storeFile file('../keystore/keepdata-test.jks')
+            storePassword 'YOUR_KEYSTORE_PASSWORD'
+            keyAlias 'keepdata'
+            keyPassword 'YOUR_KEYSTORE_PASSWORD'
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig signingConfigs.keepdata
+        }
         release {
+            signingConfig signingConfigs.keepdata
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
