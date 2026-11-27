@@ -727,6 +727,15 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         container.addView(row);
     }
 
+    /** Android 13+ 要有通知权限，常驻进度条才显示得出来 */
+    private void ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4403);
+        }
+    }
+
     private void loadCloudState() {
         if (!WebDavConfig.isConfigured(this) || cloudLoading) {
             return;
@@ -764,6 +773,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             Ui.snack(root, "先在设置里启用 WebDAV");
             return;
         }
+        ensureNotificationPermission();
         TaskQueue.Item item = TaskQueue.get(this)
                 .enqueue(TaskQueue.Type.UPLOAD, record.pkg, record.label, record.version);
         Ui.snack(root, item == null ? "已经在队列里了" : "已加入任务队列");
@@ -907,6 +917,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             Ui.snack(root, "没有安装包备份");
             return;
         }
+        ensureNotificationPermission();
         TaskQueue.Item item = TaskQueue.get(this)
                 .enqueue(TaskQueue.Type.INSTALL, record.pkg, record.label, record.version);
         Ui.snack(root, item == null ? "已经在队列里了" : "已加入任务队列，去队列页看进度");

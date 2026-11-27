@@ -110,6 +110,7 @@ public final class TaskQueue {
         items.add(0, item);
         persist();
         notifyChanged();
+        QueueService.start(context);
         startWorker();
         return item;
     }
@@ -195,6 +196,7 @@ public final class TaskQueue {
                     LogFile.write(context, "auto enqueue uploads");
                     persist();
                     notifyChanged();
+                    QueueService.start(context);
                     startWorker();
                 }
             } catch (Throwable t) {
@@ -250,6 +252,9 @@ public final class TaskQueue {
             notifyChanged();
         }
         running = false;
+        if (pendingCount() == 0) {
+            QueueService.stop(context);
+        }
     }
 
     private void runUpload(Item task) throws Exception {
