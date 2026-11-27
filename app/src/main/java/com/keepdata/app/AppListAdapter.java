@@ -1,5 +1,7 @@
 package com.keepdata.app;
 
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,11 +21,13 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
         void onItemClick(AppEntry entry);
     }
 
+    private final Context context;
     private final List<AppEntry> items;
     private final OnItemClickListener listener;
     private Map<String, Long> dataSizes = Collections.emptyMap();
 
-    public AppListAdapter(List<AppEntry> items, OnItemClickListener listener) {
+    public AppListAdapter(Context context, List<AppEntry> items, OnItemClickListener listener) {
+        this.context = context.getApplicationContext();
         this.items = items;
         this.listener = listener;
     }
@@ -55,6 +59,13 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
 
         holder.name.setText(entry.label);
         holder.pkg.setText(sub.toString());
+        if (entry.icon == null) {
+            // 缓存里只存元数据，图标绑到这一行时才取
+            try {
+                entry.icon = context.getPackageManager().getApplicationIcon(entry.pkg);
+            } catch (Throwable ignored) {
+            }
+        }
         holder.icon.setImageDrawable(entry.icon);
         if (entry.framework) {
             holder.tag.setText("框架");

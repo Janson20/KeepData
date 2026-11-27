@@ -12,7 +12,8 @@ public class AppEntry {
     public final boolean system;
     /** 系统框架包：跑在系统共享 UID（uid < 10000）上的核心包 */
     public final boolean framework;
-    public final Drawable icon;
+    /** 延迟加载：缓存里没有图标，列表绑定到这一行时再取 */
+    public Drawable icon;
 
     public AppEntry(String pkg, String label, String version,
                     boolean system, boolean framework, Drawable icon) {

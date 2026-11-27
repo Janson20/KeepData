@@ -3,7 +3,6 @@ package com.keepdata.app;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.graphics.drawable.Drawable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,13 +55,9 @@ public final class AppRepository {
             } catch (Throwable ignored) {
             }
 
-            Drawable icon = null;
-            try {
-                icon = pm.getApplicationIcon(ai);
-            } catch (Throwable ignored) {
-            }
-
-            out.add(new AppEntry(ai.packageName, label, version, system, framework, icon));
+            // 图标不在这里取：150+ 个包逐个 getApplicationIcon 很慢，
+            // 交给列表按行懒加载（AppListAdapter）
+            out.add(new AppEntry(ai.packageName, label, version, system, framework, null));
         }
 
         Collections.sort(out, (a, b) -> {

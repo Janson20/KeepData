@@ -347,6 +347,7 @@ public final class TaskQueue {
         if (downloaded) {
             ApkBackup.delete(context, task.pkg);
         }
+        AppCache.refresh(context);
     }
 
     /** 把 apk 拷到 /data/local/tmp/keepdata/<包名>/，返回可给 pm install 用的路径。 */
@@ -428,6 +429,7 @@ public final class TaskQueue {
         boolean backedUp = uploaded || !ApkBackup.existing(context, task.pkg).isEmpty();
         new RecordStore(context).add(new RemovedRecord(task.pkg, task.label, task.version,
                 backedUp, System.currentTimeMillis()));
+        AppCache.remove(context, task.pkg);
     }
 
     private static String buildInstallCommand(List<String> paths) {

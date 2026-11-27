@@ -123,6 +123,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private boolean showSystem = false;
     private boolean showFramework = false;
     private boolean appsLoading = true;
+    private boolean appsRefreshing = false;
+    private String appsSignature = "";
     private boolean statsLoading = false;
     private boolean statsLoaded = false;
 
@@ -161,7 +163,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         shell = new ShellClient(this);
         shell.setListener(this);
 
-        appAdapter = new AppListAdapter(shownApps, this::showAppActions);
+        appAdapter = new AppListAdapter(this, shownApps, this::showAppActions);
         removedAdapter = new RemovedAdapter(removed, this::showRemovedActions);
 
         listView.setLayoutManager(new LinearLayoutManager(this));
@@ -215,7 +217,16 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         }
 
         LogFile.write(this, "app start v" + BuildConfig.VERSION_NAME);
+
+        // 先用上次的缓存把列表铺出来，再后台刷新
+        List<AppEntry> cached = AppCache.load(this);
+        if (!cached.isEmpty()) {
+            allApps.addAll(cached);
+            appsLoading = false;
+            appsSignature = signature(cached);
+        }
         setTab(0);
+        applyFilter();
         loadInstalledApps();
         refreshShizuku();
     }
@@ -226,6 +237,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         store.migrateIfNeeded();
         refreshShizuku();
         loadCloudState();
+        loadInstalledApps();
         TaskQueue.get(this).autoEnqueue();
         pruneRestored();
         maybePromptStorage();
@@ -432,17 +444,37 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     // ------------------------------------------------------------------ lists
 
     private void loadInstalledApps() {
-        appsLoading = true;
-        updateEmpty();
+        if (appsRefreshing) {
+            return;
+        }
+        appsRefreshing = true;
+        if (allApps.isEmpty()) {
+            appsLoading = true;
+            updateEmpty();
+        }
         io.execute(() -> {
-            List<AppEntry> list = AppRepository.load(this);
+            List<AppEntry> list = AppCache.refresh(this);
+            String signature = signature(list);
             main.post(() -> {
+                appsRefreshing = false;
+                appsLoading = false;
+                if (signature.equals(appsSignature) && !allApps.isEmpty()) {
+                    return;   // 和缓存一致，不用重绘
+                }
+                appsSignature = signature;
                 allApps.clear();
                 allApps.addAll(list);
-                appsLoading = false;
                 applyFilter();
             });
         });
+    }
+
+    private static String signature(List<AppEntry> apps) {
+        StringBuilder builder = new StringBuilder();
+        for (AppEntry entry : apps) {
+            builder.append(entry.pkg).append('|');
+        }
+        return Integer.toHexString(builder.toString().hashCode()) + ":" + apps.size();
     }
 
     private void pruneRestored() {
