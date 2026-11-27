@@ -753,14 +753,21 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     }
 
     private void showStorageDialog() {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("数据放在哪")
-                .setMessage("现在数据在：\n" + Store.describeRoot(this) + "\n\n"
-                        + "如果这是应用私有目录，卸载本应用时记录和安装包备份会一起被删掉。\n"
-                        + "授权「所有文件访问」后改存到 /sdcard/Download/KeepData/，卸载也不删。")
-                .setNegativeButton("暂不", null)
-                .setPositiveButton("去授权", (dialog, which) -> Store.requestAccess(this))
-                .show();
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle("数据放在哪");
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            builder.setMessage("现在数据在：" + Store.describeRoot(this) + "\n\n"
+                    + "这是应用私有目录，卸载本应用会一起删掉。Android 10 不允许应用直接写公开目录，"
+                    + "只能这样，卸载前记得先导出。")
+                    .setPositiveButton("知道了", null);
+        } else {
+            builder.setMessage("现在数据在：" + Store.describeRoot(this) + "\n\n"
+                    + "如果这是应用私有目录，卸载本应用时记录和安装包备份会一起被删掉。\n"
+                    + "授权「所有文件访问」后改存到 /sdcard/Download/KeepData/，卸载也不删。")
+                    .setNegativeButton("暂不", null)
+                    .setPositiveButton("去授权", (dialog, which) -> Store.requestAccess(this));
+        }
+        builder.show();
     }
 
     @Override
