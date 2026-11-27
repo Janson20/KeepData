@@ -20,6 +20,14 @@ public final class Ui {
         Snackbar.make(anchor, text, Snackbar.LENGTH_SHORT).show();
     }
 
+    public static String error(Throwable t) {
+        if (t == null) {
+            return "未知错误";
+        }
+        String message = t.getMessage();
+        return message == null || message.isEmpty() ? t.toString() : message;
+    }
+
     public static String formatSize(long bytes) {
         if (bytes <= 0) {
             return "0 B";

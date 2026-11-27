@@ -1,0 +1,158 @@
+package com.keepdata.app;
+
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** WebDAV 备份设置。默认关闭，打开并填好地址后才会真正上传。 */
+public class SettingsActivity extends AppCompatActivity {
+
+    private MaterialSwitch switchEnable;
+    private MaterialSwitch switchInsecure;
+    private MaterialSwitch switchDelete;
+    private TextInputLayout layoutUrl;
+    private TextInputLayout layoutUser;
+    private TextInputLayout layoutPass;
+    private TextInputEditText etUrl;
+    private TextInputEditText etUser;
+    private TextInputEditText etPass;
+    private MaterialButton btnTest;
+    private TextView tvStatus;
+
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_settings);
+
+        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar.setNavigationOnClickListener(v -> finish());
+
+        switchEnable = findViewById(R.id.switch_enable);
+        switchInsecure = findViewById(R.id.switch_insecure);
+        switchDelete = findViewById(R.id.switch_delete_local);
+        layoutUrl = findViewById(R.id.layout_url);
+        layoutUser = findViewById(R.id.layout_user);
+        layoutPass = findViewById(R.id.layout_pass);
+        etUrl = findViewById(R.id.et_url);
+        etUser = findViewById(R.id.et_user);
+        etPass = findViewById(R.id.et_pass);
+        btnTest = findViewById(R.id.btn_test);
+        tvStatus = findViewById(R.id.tv_status);
+
+        SharedPreferences prefs = WebDavConfig.prefs(this);
+        switchEnable.setChecked(prefs.getBoolean("enabled", false));
+        switchInsecure.setChecked(prefs.getBoolean("insecure", false));
+        switchDelete.setChecked(prefs.getBoolean("delete_local", true));
+        etUrl.setText(prefs.getString("url", ""));
+        etUser.setText(prefs.getString("user", ""));
+        etPass.setText(prefs.getString("pass", ""));
+
+        switchEnable.setOnCheckedChangeListener((button, checked) -> {
+            WebDavConfig.prefs(this).edit().putBoolean("enabled", checked).apply();
+            updateEnabledState();
+        });
+        switchInsecure.setOnCheckedChangeListener((button, checked) ->
+                WebDavConfig.prefs(this).edit().putBoolean("insecure", checked).apply());
+        switchDelete.setOnCheckedChangeListener((button, checked) ->
+                WebDavConfig.prefs(this).edit().putBoolean("delete_local", checked).apply());
+
+        watch(etUrl);
+        watch(etUser);
+        watch(etPass);
+
+        btnTest.setOnClickListener(v -> testConnection());
+        updateEnabledState();
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void watch(TextInputEditText field) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                save();
+            }
+        });
+    }
+
+    private void save() {
+        WebDavConfig.prefs(this).edit()
+                .putString("url", text(etUrl))
+                .putString("user", text(etUser))
+                .putString("pass", text(etPass))
+                .apply();
+    }
+
+    private static String text(TextInputEditText field) {
+        CharSequence value = field.getText();
+        return value == null ? "" : value.toString().trim();
+    }
+
+    private void updateEnabledState() {
+        boolean enabled = switchEnable.isChecked();
+        layoutUrl.setEnabled(enabled);
+        layoutUser.setEnabled(enabled);
+        layoutPass.setEnabled(enabled);
+        switchInsecure.setEnabled(enabled);
+        switchDelete.setEnabled(enabled);
+        btnTest.setEnabled(enabled);
+        tvStatus.setText(enabled ? "填好地址后点「测试连接」验证" : "未启用，卸载时不会上传");
+    }
+
+    private void testConnection() {
+        save();
+        final WebDavClient client = WebDavConfig.build(
+                text(etUrl), text(etUser), text(etPass), switchInsecure.isChecked());
+        if (client == null) {
+            tvStatus.setText("先把服务器地址填上");
+            return;
+        }
+        btnTest.setEnabled(false);
+        tvStatus.setText("正在连接…");
+        io.execute(() -> {
+            String message;
+            try {
+                client.test();
+                message = "连接成功，可以上传了";
+            } catch (Throwable t) {
+                String detail = t.getMessage() == null ? t.toString() : t.getMessage();
+                message = "失败：" + detail;
+            }
+            final String result = message;
+            runOnUiThread(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                btnTest.setEnabled(true);
+                tvStatus.setText(result);
+            });
+        });
+    }
+}

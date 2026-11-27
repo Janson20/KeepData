@@ -240,6 +240,10 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             showHelp();
             return true;
         }
+        if (id == R.id.action_settings) {
+            startActivity(new Intent(this, SettingsActivity.class));
+            return true;
+        }
         if (id == R.id.action_show_system) {
             showSystem = !showSystem;
             item.setChecked(showSystem);
@@ -589,13 +593,15 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         bindSheetHeader(view, entry.icon, entry.label,
                 entry.version.isEmpty() ? entry.pkg : entry.pkg + "  ·  " + entry.version);
         LinearLayout container = view.findViewById(R.id.sheet_container);
+        boolean webdav = WebDavConfig.isConfigured(this);
 
         addAction(container, R.drawable.ic_archive, "卸载（保留数据）", "只删应用本体，数据留在系统里",
                 () -> {
                     sheet.dismiss();
                     confirmUninstall(entry, false, true);
                 });
-        addAction(container, R.drawable.ic_download, "备份安装包并卸载", "先把 APK 备份到本应用目录",
+        addAction(container, R.drawable.ic_download, "备份安装包并卸载",
+                webdav ? "备份后上传 WebDAV，本地不留" : "先把 APK 备份到本应用目录",
                 () -> {
                     sheet.dismiss();
                     confirmUninstall(entry, true, true);
@@ -623,8 +629,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 record.pkg + "  ·  卸载于 " + Ui.formatTime(record.time));
         LinearLayout container = view.findViewById(R.id.sheet_container);
 
-        if (!files.isEmpty()) {
-            addAction(container, R.drawable.ic_restore, "重新安装", "数据会自动恢复",
+        if (!files.isEmpty() || WebDavConfig.isConfigured(this)) {
+            addAction(container, R.drawable.ic_restore, "重新安装",
+                    files.isEmpty() ? "从 WebDAV 下载后安装" : "数据会自动恢复",
                     () -> {
                         sheet.dismiss();
                         doReinstall(record);
@@ -684,7 +691,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             message.append("\n\n这是系统应用：可能只能卸载更新，也可能直接失败。");
         }
         if (backupFirst) {
-            message.append("\n\n会先把安装包备份到本应用的私有目录。");
+            message.append(WebDavConfig.isConfigured(this)
+                    ? "\n\n会先备份安装包并上传到 WebDAV，本地不留。"
+                    : "\n\n会先把安装包备份到本应用的私有目录。");
         }
 
         new MaterialAlertDialogBuilder(this)
@@ -702,7 +711,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
 
-        final AlertDialog progress = showProgress(backupFirst ? "正在备份并卸载…" : "正在卸载…");
+        boolean upload = WebDavConfig.isConfigured(this);
+        final AlertDialog progress = showProgress(!backupFirst ? "正在卸载…"
+                : upload ? "正在备份并上传…" : "正在备份并卸载…");
         // UserHandle.getUserId() 是 @hide 的系统 API，公开 SDK 里编译不过；
         // AOSP 的实现就是 uid / PER_USER_RANGE，这里用公开 API 等价实现。
         final int userId = Process.myUid() / PER_USER_RANGE;
@@ -711,9 +722,23 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             String error = null;
             String output = "";
             boolean success = false;
+            boolean uploaded = false;
+            String uploadNote = null;
             try {
                 if (backupFirst) {
-                    ApkBackup.backup(this, entry.pkg);
+                    List<File> local = ApkBackup.backup(this, entry.pkg);
+                    WebDavClient dav = WebDavConfig.client(this);
+                    if (dav != null) {
+                        try {
+                            BackupSync.upload(this, dav, entry.pkg, entry.label, entry.version, local);
+                            uploaded = true;
+                            if (WebDavConfig.deleteLocal(this)) {
+                                ApkBackup.delete(this, entry.pkg);
+                            }
+                        } catch (Throwable t) {
+                            uploadNote = "上传失败，安装包留在本地：" + Ui.error(t);
+                        }
+                    }
                 }
                 String command = "pm uninstall " + (keepData ? "-k " : "")
                         + "--user " + userId + " " + entry.pkg + " 2>&1";
@@ -727,11 +752,13 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             final String finalError = error;
             final String finalOutput = output;
             final boolean finalSuccess = success;
+            final boolean finalUploaded = uploaded;
+            final String finalUploadNote = uploadNote;
             main.post(() -> {
                 progress.dismiss();
                 if (finalSuccess) {
                     if (keepData) {
-                        boolean backedUp = backupFirst || !ApkBackup.existing(this, entry.pkg).isEmpty();
+                        boolean backedUp = finalUploaded || !ApkBackup.existing(this, entry.pkg).isEmpty();
                         store.add(new RemovedRecord(entry.pkg, entry.label, entry.version,
                                 backedUp, System.currentTimeMillis()));
                     }
@@ -739,7 +766,13 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                     applyFilter();
                     statsLoaded = false;
                     loadStorageStats();
-                    Ui.snack(root, keepData ? "已卸载，数据已保留" : "已彻底卸载");
+                    if (finalUploadNote != null) {
+                        Ui.snack(root, finalUploadNote);
+                    } else if (finalUploaded) {
+                        Ui.snack(root, "已卸载，安装包已传到 WebDAV");
+                    } else {
+                        Ui.snack(root, keepData ? "已卸载，数据已保留" : "已彻底卸载");
+                    }
                     if (keepData) {
                         TabLayout.Tab removedTab = tabs.getTabAt(1);
                         if (removedTab != null) {
@@ -768,8 +801,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     }
 
     private void doReinstall(RemovedRecord record) {
-        final List<File> files = ApkBackup.existing(this, record.pkg);
-        if (files.isEmpty()) {
+        final List<File> local = ApkBackup.existing(this, record.pkg);
+        final boolean canDownload = local.isEmpty() && WebDavConfig.isConfigured(this);
+        if (local.isEmpty() && !canDownload) {
             Ui.snack(root, "没有安装包备份");
             return;
         }
@@ -779,13 +813,19 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
 
-        final AlertDialog progress = showProgress("正在重新安装…");
+        final AlertDialog progress = showProgress(canDownload ? "正在下载并安装…" : "正在重新安装…");
 
         io.execute(() -> {
             String error = null;
             String output = "";
             boolean success = false;
+            boolean downloaded = false;
             try {
+                List<File> files = local;
+                if (files.isEmpty()) {
+                    files = BackupSync.download(this, record.pkg);
+                    downloaded = true;
+                }
                 // 私有目录里的 apk shell 读不到，先拷到它能读的位置
                 List<File> ready = ApkBackup.forShell(this, files);
                 StringBuilder command = new StringBuilder();
@@ -810,10 +850,15 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             final String finalError = error;
             final String finalOutput = output;
             final boolean finalSuccess = success;
+            final boolean finalDownloaded = downloaded;
             main.post(() -> {
                 progress.dismiss();
                 if (finalSuccess) {
                     store.remove(record.pkg);
+                    if (finalDownloaded) {
+                        // 从云端临时拉下来的，装完就删，省空间
+                        ApkBackup.delete(this, record.pkg);
+                    }
                     loadInstalledApps();
                     applyFilter();
                     statsLoaded = false;

@@ -58,6 +58,9 @@ dependencies {
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
 
+    // WebDAV 上传/下载（纯 Java 版，不引入 Kotlin）
+    implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+
     // Shizuku API：向 Shizuku / Sui 借 shell 权限
     implementation 'dev.rikka.shizuku:api:13.1.5'
     // 授权流程需要的 provider

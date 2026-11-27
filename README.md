@@ -40,6 +40,20 @@ Android 上实现「卸载应用但保留数据」，重装同一包名的应用
 4. 点应用 → 底部面板里选「卸载（保留数据）」，或「备份安装包并卸载」。
 5. 「已卸载」页能看到记录，有安装包备份的直接点「重新安装」。
 
+## WebDAV 备份（默认关闭）
+
+右上角齿轮进设置，打开「启用 WebDAV 备份」并填地址、账号：
+
+    https://dav.jianguoyun.com/dav/KeepData   坚果云
+    https://nas.local:5006/keepdata            自建 NAS（自签证书要开「允许自签名证书」）
+
+- 卸载时选「备份安装包并卸载」，APK 会传到远端 `apk/<包名>/`，并更新远端 `index.json`
+- 索引用 JSON：`{"updatedAt": …, "items": [ {"pkg","label","version","time","files":[…]} ]}`
+- 默认上传成功后删掉本地那份，省空间；可在设置里关掉
+- 「已卸载」里点「重新安装」，本地没有就自动从 WebDAV 下载再装（装完删掉临时文件）
+- 设置页有「测试连接」，会写一个探针文件再删掉，验证地址、账号和写权限
+- 服务器自签证书默认不信任，需要的话在设置里单独打开
+
 ## 签名
 
 仓库里带了一把固定的测试签名钥匙：keystore/keepdata-test.jks（别名 keepdata，密码 YOUR_KEYSTORE_PASSWORD）。
