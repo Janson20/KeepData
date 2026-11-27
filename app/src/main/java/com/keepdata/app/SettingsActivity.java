@@ -1,15 +1,18 @@
 package com.keepdata.app;
 
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.drawable.DrawableCompat;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -41,6 +44,13 @@ public class SettingsActivity extends AppCompatActivity {
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
+        Drawable nav = toolbar.getNavigationIcon();
+        if (nav != null) {
+            nav = nav.mutate();
+            DrawableCompat.setTint(nav,
+                    MaterialColors.getColor(toolbar, com.google.android.material.R.attr.colorOnSurface));
+            toolbar.setNavigationIcon(nav);
+        }
 
         switchEnable = findViewById(R.id.switch_enable);
         switchInsecure = findViewById(R.id.switch_insecure);
