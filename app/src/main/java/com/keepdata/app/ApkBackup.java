@@ -73,6 +73,14 @@ public final class ApkBackup {
         return out;
     }
 
+    public static long totalSize(Context context, String pkg) {
+        long total = 0L;
+        for (File file : existing(context, pkg)) {
+            total += file.length();
+        }
+        return total;
+    }
+
     public static void delete(Context context, String pkg) {
         deleteRecursive(dirFor(context, pkg));
     }

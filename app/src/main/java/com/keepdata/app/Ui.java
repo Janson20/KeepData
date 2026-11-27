@@ -20,6 +20,24 @@ public final class Ui {
         Snackbar.make(anchor, text, Snackbar.LENGTH_SHORT).show();
     }
 
+    public static String formatSize(long bytes) {
+        if (bytes <= 0) {
+            return "0 B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1) {
+            return bytes + " B";
+        }
+        if (kb < 1024) {
+            return String.format(Locale.getDefault(), "%.0f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        if (mb < 1024) {
+            return String.format(Locale.getDefault(), "%.0f MB", mb);
+        }
+        return String.format(Locale.getDefault(), "%.2f GB", mb / 1024.0);
+    }
+
     public static String formatTime(long time) {
         if (time <= 0) {
             return "";

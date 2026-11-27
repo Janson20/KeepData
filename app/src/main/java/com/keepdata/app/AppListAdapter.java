@@ -9,7 +9,9 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> {
 
@@ -19,10 +21,16 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
 
     private final List<AppEntry> items;
     private final OnItemClickListener listener;
+    private Map<String, Long> dataSizes = Collections.emptyMap();
 
     public AppListAdapter(List<AppEntry> items, OnItemClickListener listener) {
         this.items = items;
         this.listener = listener;
+    }
+
+    public void setDataSizes(Map<String, Long> sizes) {
+        this.dataSizes = sizes == null ? Collections.emptyMap() : sizes;
+        notifyDataSetChanged();
     }
 
     @NonNull
@@ -35,10 +43,18 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         AppEntry entry = items.get(position);
+
+        StringBuilder sub = new StringBuilder(entry.pkg);
+        if (!entry.version.isEmpty()) {
+            sub.append("  ·  ").append(entry.version);
+        }
+        Long size = dataSizes.get(entry.pkg);
+        if (size != null && size > 0) {
+            sub.append("  ·  ").append(Ui.formatSize(size));
+        }
+
         holder.name.setText(entry.label);
-        holder.pkg.setText(entry.version.isEmpty()
-                ? entry.pkg
-                : entry.pkg + "  ·  " + entry.version);
+        holder.pkg.setText(sub.toString());
         holder.icon.setImageDrawable(entry.icon);
         holder.tag.setVisibility(entry.system ? View.VISIBLE : View.GONE);
         holder.itemView.setOnClickListener(v -> {

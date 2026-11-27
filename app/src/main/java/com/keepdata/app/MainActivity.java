@@ -34,7 +34,9 @@ import com.google.android.material.textfield.TextInputEditText;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -84,11 +86,19 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private RecyclerView listView;
     private View emptyView;
     private TextView emptyText;
+    private View loadingView;
+    private TextView tvStats;
     private TextInputEditText etSearch;
 
     private int tab = 0;
     private String query = "";
     private int bindRetries = 0;
+
+    private Map<String, Long> dataSizes = new HashMap<>();
+    private final Map<String, Long> backupSizes = new HashMap<>();
+    private boolean appsLoading = true;
+    private boolean statsLoading = false;
+    private boolean statsLoaded = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -104,6 +114,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         listView = findViewById(R.id.list);
         emptyView = findViewById(R.id.empty_view);
         emptyText = findViewById(R.id.empty_text);
+        loadingView = findViewById(R.id.loading);
+        tvStats = findViewById(R.id.tv_stats);
         etSearch = findViewById(R.id.et_search);
 
         store = new RecordStore(this);
@@ -240,6 +252,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 action = "刷新";
                 if (ready) {
                     bindRetries = 0;
+                    loadStorageStats();
                 } else if (bindRetries < 4) {
                     bindRetries++;
                     shell.bind();
@@ -275,8 +288,10 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
         bindRetries = 0;
+        statsLoaded = false;
         refreshShizuku();
         loadInstalledApps();
+        loadStorageStats();
     }
 
     private void openShizuku() {
@@ -302,11 +317,14 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     // ------------------------------------------------------------------ lists
 
     private void loadInstalledApps() {
+        appsLoading = true;
+        updateEmpty();
         io.execute(() -> {
             List<AppEntry> list = AppRepository.load(this);
             main.post(() -> {
                 allApps.clear();
                 allApps.addAll(list);
+                appsLoading = false;
                 applyFilter();
             });
         });
@@ -351,17 +369,32 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 removed.add(record);
             }
         }
-        removedAdapter.notifyDataSetChanged();
+        backupSizes.clear();
+        for (RemovedRecord record : removed) {
+            backupSizes.put(record.pkg, ApkBackup.totalSize(this, record.pkg));
+        }
+        removedAdapter.setBackupSizes(backupSizes);
+        updateStats();
         updateEmpty();
     }
 
     private void setTab(int index) {
         tab = index;
         listView.setAdapter(index == 0 ? appAdapter : removedAdapter);
+        updateStats();
         updateEmpty();
     }
 
     private void updateEmpty() {
+        if (tab == 0 && appsLoading) {
+            loadingView.setVisibility(View.VISIBLE);
+            emptyView.setVisibility(View.GONE);
+            listView.setVisibility(View.GONE);
+            tvStats.setText("正在读取应用列表…");
+            return;
+        }
+        loadingView.setVisibility(View.GONE);
+
         boolean empty;
         String text;
         if (tab == 0) {
@@ -374,6 +407,73 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         emptyText.setText(text);
         emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
         listView.setVisibility(empty ? View.GONE : View.VISIBLE);
+    }
+
+    private void loadStorageStats() {
+        if (statsLoading || statsLoaded || !shell.isReady()) {
+            return;
+        }
+        statsLoading = true;
+        io.execute(() -> {
+            Map<String, Long> sizes = StorageStats.query(shell);
+            main.post(() -> {
+                statsLoading = false;
+                statsLoaded = true;
+                dataSizes = sizes;
+                appAdapter.setDataSizes(sizes);
+                removedAdapter.setDataSizes(sizes);
+                updateStats();
+            });
+        });
+    }
+
+    private void updateStats() {
+        if (tvStats == null) {
+            return;
+        }
+        if (tab == 0 && appsLoading) {
+            tvStats.setText("正在读取应用列表…");
+            return;
+        }
+        if (tab == 0) {
+            long total = 0L;
+            boolean known = false;
+            for (AppEntry entry : shownApps) {
+                Long size = dataSizes.get(entry.pkg);
+                if (size != null) {
+                    total += size;
+                    known = true;
+                }
+            }
+            StringBuilder text = new StringBuilder(shownApps.size() + " 个应用");
+            if (known) {
+                text.append("  ·  数据合计 ").append(Ui.formatSize(total));
+            }
+            tvStats.setText(text.toString());
+        } else {
+            long data = 0L;
+            long backup = 0L;
+            boolean known = false;
+            for (RemovedRecord record : removed) {
+                Long size = dataSizes.get(record.pkg);
+                if (size != null) {
+                    data += size;
+                    known = true;
+                }
+                Long apk = backupSizes.get(record.pkg);
+                if (apk != null) {
+                    backup += apk;
+                }
+            }
+            StringBuilder text = new StringBuilder(removed.size() + " 条记录");
+            if (known) {
+                text.append("  ·  数据 ").append(Ui.formatSize(data));
+            }
+            if (backup > 0) {
+                text.append("  ·  备份 ").append(Ui.formatSize(backup));
+            }
+            tvStats.setText(text.toString());
+        }
     }
 
     // -------------------------------------------------------------- actions UI
@@ -530,6 +630,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                     }
                     loadInstalledApps();
                     applyFilter();
+                    statsLoaded = false;
+                    loadStorageStats();
                     Ui.snack(root, keepData ? "已卸载，数据已保留" : "已彻底卸载");
                     if (keepData) {
                         TabLayout.Tab removedTab = tabs.getTabAt(1);
@@ -605,6 +707,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                     store.remove(record.pkg);
                     loadInstalledApps();
                     applyFilter();
+                    statsLoaded = false;
+                    loadStorageStats();
                     Ui.snack(root, "已重新安装，数据已恢复");
                     TabLayout.Tab installedTab = tabs.getTabAt(0);
                     if (installedTab != null) {
