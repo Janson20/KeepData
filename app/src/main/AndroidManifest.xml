@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- 让上传队列在后台不被冻结 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- WebDAV 上传/下载 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -37,6 +40,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".QueueActivity"
+            android:exported="false"
+            android:label="上传队列"
+            android:parentActivityName=".MainActivity" />
 
         <activity
             android:name=".SettingsActivity"

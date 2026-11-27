@@ -46,6 +46,11 @@ public final class WebDavConfig {
         return enabled(context) && url != null && !url.trim().isEmpty();
     }
 
+    /** 配好之后自动把未上传的备份排进队列（默认开） */
+    public static boolean autoQueue(Context context) {
+        return prefs(context).getBoolean("auto_queue", true);
+    }
+
     /** 配置完整且已启用时返回客户端，否则 null。 */
     public static WebDavClient client(Context context) {
         if (!enabled(context)) {

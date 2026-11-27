@@ -1,0 +1,110 @@
+package com.keepdata.app;
+
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.Holder> {
+
+    public interface OnItemClickListener {
+        void onItemClick(UploadQueue.Item item);
+    }
+
+    private final List<UploadQueue.Item> items = new ArrayList<>();
+    private final OnItemClickListener listener;
+
+    public QueueAdapter(OnItemClickListener listener) {
+        this.listener = listener;
+    }
+
+    public void setItems(List<UploadQueue.Item> next) {
+        items.clear();
+        items.addAll(next);
+        notifyDataSetChanged();
+    }
+
+    @NonNull
+    @Override
+    public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext())
+                .inflate(R.layout.item_queue, parent, false);
+        return new Holder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull Holder holder, int position) {
+        UploadQueue.Item item = items.get(position);
+        holder.name.setText(item.label);
+        holder.pkg.setText(item.pkg);
+
+        switch (item.state) {
+            case UPLOADING:
+                holder.status.setText(item.total > 0
+                        ? "上传中 " + Math.min(100, item.done * 100 / item.total) + "%"
+                        : "上传中…");
+                holder.status.setTextColor(holder.itemView.getContext().getColor(R.color.md_primary));
+                holder.progress.setVisibility(View.VISIBLE);
+                holder.progress.setIndeterminate(item.total <= 0);
+                if (item.total > 0) {
+                    holder.progress.setMax(100);
+                    holder.progress.setProgress((int) Math.min(100, item.done * 100 / item.total));
+                }
+                break;
+            case DONE:
+                holder.status.setText("已完成");
+                holder.status.setTextColor(holder.itemView.getContext().getColor(R.color.md_success));
+                holder.progress.setVisibility(View.GONE);
+                break;
+            case FAILED:
+                holder.status.setText(item.error == null ? "失败" : "失败");
+                holder.status.setTextColor(holder.itemView.getContext().getColor(R.color.md_error));
+                holder.progress.setVisibility(View.GONE);
+                break;
+            default:
+                holder.status.setText("等待中");
+                holder.status.setTextColor(holder.itemView.getContext()
+                        .getColor(R.color.md_on_surface_variant));
+                holder.progress.setVisibility(View.GONE);
+                break;
+        }
+
+        if (item.state == UploadQueue.State.FAILED && item.error != null) {
+            holder.pkg.setText(item.pkg + "\n" + item.error);
+        }
+
+        holder.itemView.setOnClickListener(v -> {
+            if (listener != null) {
+                listener.onItemClick(item);
+            }
+        });
+    }
+
+    @Override
+    public int getItemCount() {
+        return items.size();
+    }
+
+    static class Holder extends RecyclerView.ViewHolder {
+        final TextView name;
+        final TextView pkg;
+        final TextView status;
+        final LinearProgressIndicator progress;
+
+        Holder(@NonNull View itemView) {
+            super(itemView);
+            name = itemView.findViewById(R.id.q_name);
+            pkg = itemView.findViewById(R.id.q_pkg);
+            status = itemView.findViewById(R.id.q_status);
+            progress = itemView.findViewById(R.id.q_progress);
+        }
+    }
+}

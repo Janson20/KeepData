@@ -1,8 +1,12 @@
 package com.keepdata.app;
 
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.widget.TextView;
@@ -32,7 +36,10 @@ public class SettingsActivity extends AppCompatActivity {
     private TextInputEditText etUrl;
     private TextInputEditText etUser;
     private TextInputEditText etPass;
+    private MaterialSwitch switchAutoQueue;
     private MaterialButton btnTest;
+    private MaterialButton btnBattery;
+    private TextView tvBattery;
     private TextView tvStatus;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -62,7 +69,10 @@ public class SettingsActivity extends AppCompatActivity {
         etUser = findViewById(R.id.et_user);
         etPass = findViewById(R.id.et_pass);
         btnTest = findViewById(R.id.btn_test);
+        btnBattery = findViewById(R.id.btn_battery);
+        tvBattery = findViewById(R.id.tv_battery);
         tvStatus = findViewById(R.id.tv_status);
+        switchAutoQueue = findViewById(R.id.switch_auto_queue);
 
         SharedPreferences prefs = WebDavConfig.prefs(this);
         switchEnable.setChecked(prefs.getBoolean("enabled", false));
@@ -85,14 +95,54 @@ public class SettingsActivity extends AppCompatActivity {
         watch(etUser);
         watch(etPass);
 
+        switchAutoQueue.setChecked(WebDavConfig.autoQueue(this));
+        switchAutoQueue.setOnCheckedChangeListener((button, checked) ->
+                WebDavConfig.prefs(this).edit().putBoolean("auto_queue", checked).apply());
+
+        btnBattery.setOnClickListener(v -> requestBackgroundPermission());
         btnTest.setOnClickListener(v -> testConnection());
         updateEnabledState();
+        updateBatteryState();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateBatteryState();
     }
 
     @Override
     protected void onDestroy() {
         io.shutdownNow();
         super.onDestroy();
+    }
+
+    private void updateBatteryState() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean allowed = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        tvBattery.setText(allowed
+                ? "已允许后台活动，上传队列可以继续跑"
+                : "未允许：息屏后系统可能冻结上传队列");
+    }
+
+    private void requestBackgroundPermission() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+            Ui.snack(btnBattery, "已经在后台白名单里了");
+            return;
+        }
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        } catch (Throwable t) {
+            Ui.snack(btnBattery, "打不开系统设置，请手动允许后台活动");
+        }
     }
 
     private void watch(TextInputEditText field) {

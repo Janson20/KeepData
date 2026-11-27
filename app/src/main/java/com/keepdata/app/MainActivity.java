@@ -65,6 +65,13 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private final List<AppEntry> shownApps = new ArrayList<>();
     private final List<RemovedRecord> removed = new ArrayList<>();
 
+    private final UploadQueue.Listener queueListener = () -> main.post(() -> {
+        // 队列空下来再刷云端状态，避免每个进度事件都发网络请求
+        if (UploadQueue.get(this).pendingCount() == 0) {
+            loadCloudState();
+        }
+    });
+
     private final Shizuku.OnBinderReceivedListener binderReceivedListener =
             () -> main.post(() -> {
                 bindRetries = 0;
@@ -148,6 +155,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         });
 
         store = new RecordStore(this);
+        UploadQueue.get(this).addListener(queueListener);
         shell = new ShellClient(this);
         shell.setListener(this);
 
@@ -216,6 +224,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         store.migrateIfNeeded();
         refreshShizuku();
         loadCloudState();
+        UploadQueue.get(this).autoEnqueue();
         pruneRestored();
         maybePromptStorage();
     }
@@ -228,6 +237,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             Shizuku.removeRequestPermissionResultListener(permissionListener);
         } catch (Throwable ignored) {
         }
+        UploadQueue.get(this).removeListener(queueListener);
         shell.unbind();
         io.shutdownNow();
         super.onDestroy();
@@ -264,6 +274,10 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         }
         if (id == R.id.action_settings) {
             startActivity(new Intent(this, SettingsActivity.class));
+            return true;
+        }
+        if (id == R.id.action_queue) {
+            startActivity(new Intent(this, QueueActivity.class));
             return true;
         }
         if (id == R.id.action_show_system) {
@@ -711,14 +725,6 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         container.addView(row);
     }
 
-    private static long totalSize(List<File> files) {
-        long total = 0L;
-        for (File file : files) {
-            total += file.length();
-        }
-        return total;
-    }
-
     private void loadCloudState() {
         if (!WebDavConfig.isConfigured(this) || cloudLoading) {
             return;
@@ -745,51 +751,20 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         });
     }
 
-    /** 手动把本地备份传上去（老记录、或上次上传失败时用） */
+    /** 只入队，真正的上传在 UploadQueue 的后台线程里跑，不挡界面 */
     private void uploadRecord(RemovedRecord record) {
-        final List<File> files = ApkBackup.existing(this, record.pkg);
+        List<File> files = ApkBackup.existing(this, record.pkg);
         if (files.isEmpty()) {
             Ui.snack(root, "本地没有安装包了，没法上传");
             return;
         }
-        final WebDavClient client = WebDavConfig.client(this);
-        if (client == null) {
+        if (!WebDavConfig.isConfigured(this)) {
             Ui.snack(root, "先在设置里启用 WebDAV");
             return;
         }
-
-        final Progress progress = showProgress("正在上传…", true, client::cancel);
-        LogFile.write(this, "upload start " + record.pkg + " files=" + files.size()
-                + " bytes=" + totalSize(files) + " -> " + client.baseUrl());
-
-        io.execute(() -> {
-            String error = null;
-            long start = System.currentTimeMillis();
-            try {
-                BackupSync.upload(this, client, record.pkg, record.label, record.version, files,
-                        (uploaded, size) -> main.post(() -> progress.setText(
-                                "正在上传 " + Ui.formatSize(uploaded) + " / " + Ui.formatSize(size))));
-                if (WebDavConfig.deleteLocal(this)) {
-                    ApkBackup.delete(this, record.pkg);
-                }
-            } catch (Throwable t) {
-                error = Ui.error(t);
-            }
-            LogFile.write(this, "upload end " + record.pkg + " error=" + error
-                    + " cost=" + (System.currentTimeMillis() - start) + "ms");
-            final String finalError = error;
-            main.post(() -> {
-                progress.dismiss();
-                if (finalError != null) {
-                    showFailure("上传失败", finalError);
-                    return;
-                }
-                cloudPkgs.add(record.pkg);
-                applyFilter();
-                Ui.snack(root, WebDavConfig.deleteLocal(this)
-                        ? "已上传，本地安装包已删除" : "已上传");
-            });
-        });
+        UploadQueue.Item item = UploadQueue.get(this)
+                .enqueue(record.pkg, record.label, record.version);
+        Ui.snack(root, item == null ? "已经在队列里了" : "已加入上传队列");
     }
 
     // -------------------------------------------------------------- uninstall
