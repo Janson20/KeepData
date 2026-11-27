@@ -56,7 +56,15 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
         holder.name.setText(entry.label);
         holder.pkg.setText(sub.toString());
         holder.icon.setImageDrawable(entry.icon);
-        holder.tag.setVisibility(entry.system ? View.VISIBLE : View.GONE);
+        if (entry.framework) {
+            holder.tag.setText("框架");
+            holder.tag.setVisibility(View.VISIBLE);
+        } else if (entry.system) {
+            holder.tag.setText("系统");
+            holder.tag.setVisibility(View.VISIBLE);
+        } else {
+            holder.tag.setVisibility(View.GONE);
+        }
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) {
                 listener.onItemClick(entry);

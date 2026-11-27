@@ -4,6 +4,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
@@ -31,6 +32,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.textfield.TextInputEditText;
 
@@ -85,6 +87,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private TextView tvStateDesc;
     private MaterialButton btnStateAction;
     private TabLayout tabs;
+    private MaterialSwitch switchSystem;
+    private MaterialSwitch switchFramework;
     private RecyclerView listView;
     private View emptyView;
     private TextView emptyText;
@@ -98,6 +102,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
 
     private Map<String, Long> dataSizes = new HashMap<>();
     private final Map<String, Long> backupSizes = new HashMap<>();
+    private boolean showSystem = false;
+    private boolean showFramework = false;
     private boolean appsLoading = true;
     private boolean statsLoading = false;
     private boolean statsLoaded = false;
@@ -118,6 +124,24 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         emptyText = findViewById(R.id.empty_text);
         loadingView = findViewById(R.id.loading);
         tvStats = findViewById(R.id.tv_stats);
+        switchSystem = findViewById(R.id.switch_system);
+        switchFramework = findViewById(R.id.switch_framework);
+
+        SharedPreferences filters = getSharedPreferences("filters", MODE_PRIVATE);
+        showSystem = filters.getBoolean("show_system", false);
+        showFramework = filters.getBoolean("show_framework", false);
+        switchSystem.setChecked(showSystem);
+        switchFramework.setChecked(showFramework);
+        switchSystem.setOnCheckedChangeListener((button, checked) -> {
+            showSystem = checked;
+            filters.edit().putBoolean("show_system", checked).apply();
+            applyFilter();
+        });
+        switchFramework.setOnCheckedChangeListener((button, checked) -> {
+            showFramework = checked;
+            filters.edit().putBoolean("show_framework", checked).apply();
+            applyFilter();
+        });
         etSearch = findViewById(R.id.et_search);
         tvStats.setOnClickListener(v -> {
             if (!Store.hasPublicAccess(this)) {
@@ -362,6 +386,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private void applyFilter() {
         shownApps.clear();
         for (AppEntry entry : allApps) {
+            if (!isVisible(entry)) {
+                continue;
+            }
             if (query.isEmpty()
                     || entry.label.toLowerCase().contains(query)
                     || entry.pkg.toLowerCase().contains(query)) {
@@ -387,11 +414,36 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         updateEmpty();
     }
 
+    /** 系统应用、框架应用默认不显示，各自一个开关控制。 */
+    private boolean isVisible(AppEntry entry) {
+        if (entry.framework) {
+            return showFramework;
+        }
+        if (entry.system) {
+            return showSystem;
+        }
+        return true;
+    }
+
     private void setTab(int index) {
         tab = index;
         listView.setAdapter(index == 0 ? appAdapter : removedAdapter);
         updateStats();
         updateEmpty();
+    }
+
+    private int countHiddenMatches() {
+        int count = 0;
+        for (AppEntry entry : allApps) {
+            if (isVisible(entry)) {
+                continue;
+            }
+            if (entry.label.toLowerCase().contains(query)
+                    || entry.pkg.toLowerCase().contains(query)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private void updateEmpty() {
@@ -409,6 +461,12 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         if (tab == 0) {
             empty = shownApps.isEmpty();
             text = query.isEmpty() ? getString(R.string.empty_apps) : getString(R.string.empty_search);
+            if (empty && !query.isEmpty()) {
+                int hidden = countHiddenMatches();
+                if (hidden > 0) {
+                    text += "（" + hidden + " 个系统/框架应用被开关隐藏）";
+                }
+            }
         } else {
             empty = removed.isEmpty();
             text = query.isEmpty() ? getString(R.string.empty_removed) : getString(R.string.empty_search);
@@ -585,7 +643,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         } else {
             message.append("应用和数据都会被删除，无法恢复。");
         }
-        if (entry.system) {
+        if (entry.framework) {
+            message.append("\n\n这是系统框架包（跑在系统共享 UID 上），卸载可能导致系统异常甚至开不了机。");
+        } else if (entry.system) {
             message.append("\n\n这是系统应用：可能只能卸载更新，也可能直接失败。");
         }
         if (backupFirst) {
@@ -835,7 +895,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 + "· 手机重启后 Shizuku 需要重新启动一次\n"
                 + "· 部分系统的「空间清理」可能清掉已卸载应用留下的数据\n"
                 + "· 换签名重装同名应用也能读到旧数据，只装可信来源\n"
-                + "· 系统应用可能只能卸载更新，或者直接失败\n\n"
+                + "· 系统应用可能只能卸载更新，或者直接失败\n"
+                + "· 「系统应用 / 框架应用」开关默认关，打开后才会列出对应类别\n"
+                + "  （框架应用指跑在系统共享 UID 上的核心包，卸了容易出问题）\n\n"
                 + "数据放哪\n"
                 + "· 已授权「所有文件访问」：/sdcard/Download/KeepData/，卸载本应用也不删\n"
                 + "· 没授权：应用私有目录，卸载或清除数据会一起删掉";

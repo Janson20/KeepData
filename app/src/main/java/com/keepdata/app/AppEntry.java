@@ -8,14 +8,19 @@ public class AppEntry {
     public final String pkg;
     public final String label;
     public final String version;
+    /** 预装应用（FLAG_SYSTEM / FLAG_UPDATED_SYSTEM_APP） */
     public final boolean system;
+    /** 系统框架包：跑在系统共享 UID（uid < 10000）上的核心包 */
+    public final boolean framework;
     public final Drawable icon;
 
-    public AppEntry(String pkg, String label, String version, boolean system, Drawable icon) {
+    public AppEntry(String pkg, String label, String version,
+                    boolean system, boolean framework, Drawable icon) {
         this.pkg = pkg;
         this.label = label;
         this.version = version;
         this.system = system;
+        this.framework = framework;
         this.icon = icon;
     }
 }
