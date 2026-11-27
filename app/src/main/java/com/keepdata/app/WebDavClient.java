@@ -61,7 +61,9 @@ public class WebDavClient {
     }
 
     private String urlOf(String path) {
-        return path == null || path.isEmpty() ? base : base + "/" + path;
+        // base 就是这个目录本身，拼的时候带上尾部斜杠，
+        // 否则有些服务器（坚果云、部分 NAS）会 307 跳到 /xxx/
+        return path == null || path.isEmpty() ? base + "/" : base + "/" + path;
     }
 
     private Request.Builder request(String path) {
@@ -72,14 +74,8 @@ public class WebDavClient {
         return builder;
     }
 
-    /** 建好配置里那个目录本身（已存在会返回 405，忽略）。 */
-    public void ensureBase() throws IOException {
-        mkcol("");
-    }
-
-    /** 逐级建目录，path 用 / 分隔。 */
+    /** 逐级在已有目录下建子目录，path 用 / 分隔。 */
     public void ensureCollection(String path) throws IOException {
-        ensureBase();
         StringBuilder sb = new StringBuilder();
         for (String part : path.split("/")) {
             if (part.isEmpty()) {
@@ -99,9 +95,24 @@ public class WebDavClient {
                 .build();
         try (Response response = http.newCall(request).execute()) {
             int code = response.code();
-            // 201 新建成功，200/405 表示已经有了
-            if (code == 201 || code == 200 || code == 405) {
+            // 201 新建成功；200/204/405 表示已经有了
+            if (code == 201 || code == 200 || code == 204 || code == 405) {
                 return;
+            }
+            if (code >= 300 && code < 400) {
+                // 服务器让补尾部斜杠（307），补上再来一次
+                Request retry = request(path + "/")
+                        .method("MKCOL", RequestBody.create(OCTET, new byte[0]))
+                        .build();
+                try (Response second = http.newCall(retry).execute()) {
+                    int retryCode = second.code();
+                    if (retryCode == 201 || retryCode == 200 || retryCode == 204
+                            || retryCode == 405 || (retryCode >= 300 && retryCode < 400)) {
+                        return;
+                    }
+                    throw new IOException("建目录失败 " + path + " -> " + retryCode
+                            + " " + second.message());
+                }
             }
             throw new IOException("建目录失败 " + path + " -> " + code + " " + response.message());
         }
@@ -126,8 +137,15 @@ public class WebDavClient {
         if (code >= 200 && code < 300) {
             return;
         }
-        throw new IOException(what + " 失败 -> " + code + " " + response.message()
-                + (code == 401 ? "（账号或密码不对）" : ""));
+        String hint = "";
+        if (code == 401) {
+            hint = "（账号或密码不对）";
+        } else if (code == 403) {
+            hint = "（没有写权限）";
+        } else if (code == 404 || code == 409) {
+            hint = "（目录不存在，先在 WebDAV 服务端把这个目录建好）";
+        }
+        throw new IOException(what + " 失败 -> " + code + " " + response.message() + hint);
     }
 
     /** 读文本文件，404 返回 null。 */
@@ -182,9 +200,8 @@ public class WebDavClient {
         }
     }
 
-    /** 写一个小文件再删掉，验证地址、账号和写权限。 */
+    /** 写一个小文件再删掉，验证地址、账号和写权限（目录需要预先存在）。 */
     public void test() throws IOException {
-        ensureBase();
         String probe = "keepdata-probe.txt";
         putText(probe, "ok");
         delete(probe);

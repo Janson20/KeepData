@@ -63,7 +63,7 @@
                 app:boxCornerRadiusBottomStart="12dp"
                 app:boxCornerRadiusTopEnd="12dp"
                 app:boxCornerRadiusTopStart="12dp"
-                app:helperText="例如 https://dav.jianguoyun.com/dav/KeepData；局域网 http:// 也行（凭据明文，别用在公网）">
+                app:helperText="填目录本身，例如 https://dav.jianguoyun.com/dav/KeepData（先在服务端建好）；局域网 http:// 也行，凭据明文别用在公网">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/et_url"
