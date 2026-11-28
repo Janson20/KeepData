@@ -171,6 +171,14 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         tvStats.setOnClickListener(v -> {
             if (!Store.hasPublicAccess(this)) {
                 showStorageDialog();
+                return;
+            }
+            if (dataSizes == null || dataSizes.isEmpty()) {
+                if (!Store.hasUsageAccess(this)) {
+                    Store.requestUsageAccess(this);
+                } else {
+                    Ui.snack(root, "还是没读到，重新打开本应用再试一次");
+                }
             }
         });
 
@@ -351,6 +359,14 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             item.setChecked(minSize > 0);
             filters.edit().putLong("min_size", minSize).apply();
             applyFilter();
+            return true;
+        }
+        if (id == R.id.action_select_mode) {
+            if (tab != 0) {
+                Ui.snack(root, "多选只用在「已安装」里");
+                return true;
+            }
+            startSelection();
             return true;
         }
         if (id == R.id.action_help) {
@@ -731,32 +747,92 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     }
 
     private void loadStorageStats() {
-        if (statsLoading || statsLoaded || !shell.isReady()) {
+        if (statsLoading || !shell.isReady()) {
             return;
+        }
+        if (statsLoaded && dataSizes != null && !dataSizes.isEmpty()) {
+            return;
+        }
+        final List<String> installed = new ArrayList<>();
+        for (AppEntry entry : allApps) {
+            installed.add(entry.pkg);
         }
         statsLoading = true;
         io.execute(() -> {
-            Map<String, Long> sizes = StorageStats.query(shell);
-            List<String> pkgs = new ArrayList<>();
-            for (RemovedRecord record : store.all()) {
-                pkgs.add(record.pkg);
+            Map<String, Long> sizes = new HashMap<>();
+            Set<String> alive = null;
+            Set<String> probed = null;
+            String source = "dumpsys";
+            String error = null;
+            long started = System.currentTimeMillis();
+            try {
+                sizes = StorageStats.query(shell, this);
+                if (sizes.isEmpty()) {
+                    // dumpsys 读不到（有些 ROM 就是这么干的）就换 StorageStatsManager，
+                    // 这条路要用户在「使用情况访问」里授权
+                    sizes = StorageStats.queryByManager(this, installed);
+                    source = "manager";
+                }
+                List<String> pkgs = new ArrayList<>();
+                for (RemovedRecord record : store.all()) {
+                    pkgs.add(record.pkg);
+                }
+                // 探不出结果时是 null：宁可啥也不标，也不要误报「数据已丢失」
+                alive = StorageStats.alive(shell, pkgs, getPackageName());
+                probed = alive == null ? null : new HashSet<>(pkgs);
+            } catch (Throwable t) {
+                error = Ui.error(t);
             }
-            // 探不出结果时是 null：宁可啥也不标，也不要误报「数据已丢失」
-            Set<String> alive = StorageStats.alive(shell, pkgs, getPackageName());
-            final Set<String> probed = alive == null ? null : new HashSet<>(pkgs);
+            final Map<String, Long> resultSizes = sizes;
+            final Set<String> resultAlive = alive;
+            final Set<String> resultProbed = probed;
+            final String resultError = error;
+            final String resultSource = source;
+            final long elapsed = System.currentTimeMillis() - started;
             main.post(() -> {
                 statsLoading = false;
-                statsLoaded = true;
-                dataSizes = sizes;
-                dataAlive = alive;
-                probedPkgs = probed;
-                appAdapter.setDataSizes(sizes);
-                removedAdapter.setDataSizes(sizes);
+                // 没读到就留着下次再试（onResume / 状态刷新时会被叫到）
+                statsLoaded = !resultSizes.isEmpty();
+                dataSizes = resultSizes;
+                dataAlive = resultAlive;
+                probedPkgs = resultProbed;
+                if (resultError != null) {
+                    LogFile.write(this, "stats failed: " + resultError);
+                } else {
+                    LogFile.write(this, "stats " + resultSizes.size() + " via " + resultSource
+                            + " (" + elapsed + "ms)");
+                }
+                appAdapter.setDataSizes(resultSizes);
+                removedAdapter.setDataSizes(resultSizes);
                 removedAdapter.setLostData(lostData());
                 updateStats();
                 updateEmpty();
+                if (resultSizes.isEmpty()) {
+                    maybePromptUsageAccess();
+                }
             });
         });
+    }
+
+    /** 两条路都读不到占用时，说明缺「使用情况访问」，提示一次 */
+    private void maybePromptUsageAccess() {
+        if (Store.hasUsageAccess(this)) {
+            return;
+        }
+        SharedPreferences ui = getSharedPreferences("ui", MODE_PRIVATE);
+        if (ui.getBoolean("usage_notice", false)) {
+            return;
+        }
+        ui.edit().putBoolean("usage_notice", true).apply();
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("读不到应用占多少空间")
+                .setMessage("Android 不允许应用直接查别的应用的数据大小。"
+                        + "本应用先用 Shizuku 问系统，读不到就得靠「使用情况访问」。\n\n"
+                        + "授权后列表才会显示每个应用的占用，按大小排序和"
+                        + "「只看大于 100 MB」也才有意义。")
+                .setNegativeButton("暂不", null)
+                .setPositiveButton("去授权", (dialog, which) -> Store.requestUsageAccess(this))
+                .show();
     }
 
     private void updateStats() {
@@ -810,8 +886,17 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             }
             tvStats.setText(text.toString());
         }
+        if (dataSizes == null || dataSizes.isEmpty()) {
+            if (!shell.isReady()) {
+                tvStats.append("  ·  Shizuku 未连接，读不到占用");
+            } else if (!Store.hasUsageAccess(this)) {
+                tvStats.append("  ·  没读到占用，点这行去授权");
+            } else {
+                tvStats.append("  ·  没读到占用");
+            }
+        }
         if (minSize > 0 && (dataSizes == null || dataSizes.isEmpty())) {
-            tvStats.append("  ·  未读到数据大小，筛选没生效");
+            tvStats.append("  ·  筛选没生效");
         }
         if (!Store.hasPublicAccess(this)) {
             tvStats.append("  ·  存在应用内");
@@ -834,11 +919,20 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             return;
         }
         if (!selecting) {
-            selecting = true;
-            selected.clear();
-            enterSelectionUi();
+            startSelection();
         }
         toggleSelected(entry.pkg);
+    }
+
+    /** 右上角菜单「多选卸载」和长按都走这里 */
+    private void startSelection() {
+        if (selecting) {
+            return;
+        }
+        selecting = true;
+        selected.clear();
+        enterSelectionUi();
+        Ui.snack(root, "点应用开始选，可以多选；返回键退出");
     }
 
     private void toggleSelected(String pkg) {
@@ -854,7 +948,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     }
 
     private void updateSelectionTitle() {
-        toolbar.setTitle("已选 " + selected.size() + " 项");
+        toolbar.setTitle(selected.isEmpty()
+                ? "选择要卸载的应用"
+                : "已选 " + selected.size() + " 项");
     }
 
     private void enterSelectionUi() {
@@ -906,6 +1002,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             }
         }
         if (targets.isEmpty()) {
+            Ui.snack(root, "还没有选中应用");
             return;
         }
 

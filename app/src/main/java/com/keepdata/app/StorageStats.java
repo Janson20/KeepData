@@ -1,6 +1,12 @@
 package com.keepdata.app;
 
+import android.app.usage.StorageStatsManager;
+import android.content.Context;
+import android.os.UserHandle;
+import android.os.storage.StorageManager;
+
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +31,11 @@ public final class StorageStats {
     }
 
     public static Map<String, Long> query(ShellClient shell) {
+        return query(shell, null);
+    }
+
+    /** 带日志的版本：解析不出东西时把原始输出的开头写进日志，方便查是哪的格式变了。 */
+    public static Map<String, Long> query(ShellClient shell, Context context) {
         Map<String, Long> out = new HashMap<>();
         if (shell == null || !shell.isReady()) {
             return out;
@@ -32,9 +43,54 @@ public final class StorageStats {
         try {
             ShellClient.Result result = shell.exec("/system/bin/dumpsys diskstats 2>&1");
             parse(result.output, out);
-        } catch (Throwable ignored) {
+            if (out.isEmpty() && context != null) {
+                LogFile.write(context, "diskstats unparsed: " + head(result.output));
+            }
+        } catch (Throwable t) {
+            if (context != null) {
+                LogFile.write(context, "diskstats failed: " + t);
+            }
         }
         return out;
+    }
+
+    /**
+     * 兜底：用 StorageStatsManager 挨个问。需要用户授「使用情况访问」，
+     * 但它是公开 API，不依赖 dumpsys 的输出格式。
+     * 已卸载的应用查不到（包不在了），所以「已卸载」的数据大小仍然只来自 dumpsys。
+     */
+    public static Map<String, Long> queryByManager(Context context, Collection<String> pkgs) {
+        Map<String, Long> out = new HashMap<>();
+        if (context == null || pkgs == null || pkgs.isEmpty()) {
+            return out;
+        }
+        StorageStatsManager manager =
+                (StorageStatsManager) context.getSystemService(Context.STORAGE_STATS_SERVICE);
+        if (manager == null) {
+            return out;
+        }
+        UserHandle user = android.os.Process.myUserHandle();
+        for (String pkg : pkgs) {
+            try {
+                android.app.usage.StorageStats stats = manager.queryStatsForPackage(
+                        StorageManager.UUID_DEFAULT, pkg, user);
+                long bytes = stats.getDataBytes();
+                if (bytes > 0) {
+                    out.put(pkg, bytes);
+                }
+            } catch (Throwable ignored) {
+                // 没授权 / 包不在 / 系统出错都跳过
+            }
+        }
+        return out;
+    }
+
+    private static String head(String text) {
+        if (text == null) {
+            return "(null)";
+        }
+        String clean = text.trim().replace('\n', ' ');
+        return clean.length() > 240 ? clean.substring(0, 240) : clean;
     }
 
     /**

@@ -2,6 +2,7 @@ package com.keepdata.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AppOpsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -120,6 +121,28 @@ public final class Store {
         }
         ActivityCompat.requestPermissions(activity,
                 new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+    }
+
+    /** 「使用情况访问」授权了没有：StorageStatsManager 查各应用占用需要它。 */
+    public static boolean hasUsageAccess(Context context) {
+        try {
+            AppOpsManager ops = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
+            if (ops == null) {
+                return false;
+            }
+            int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), context.getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static void requestUsageAccess(Activity activity) {
+        try {
+            activity.startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 数据到底落在哪，给界面显示用。 */

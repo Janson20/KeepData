@@ -44,6 +44,11 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/action_select_mode"
+        android:title="多选卸载"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_help"
         android:title="@string/help"
         app:showAsAction="never" />
