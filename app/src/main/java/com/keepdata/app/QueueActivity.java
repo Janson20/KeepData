@@ -1,5 +1,6 @@
 package com.keepdata.app;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.EditText;
@@ -14,6 +15,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 /** 任务队列：只看排队、进度和失败原因，操作都在条目的弹窗里。 */
 public class QueueActivity extends AppCompatActivity implements TaskQueue.Listener {
+
+    /** 通知栏的「取消」按钮带这个 extra 过来 */
+    public static final String EXTRA_CANCEL = "cancel";
 
     private QueueAdapter adapter;
     private RecyclerView list;
@@ -51,12 +55,33 @@ public class QueueActivity extends AppCompatActivity implements TaskQueue.Listen
         list.setAdapter(adapter);
         queue.addListener(this);
         render();
+        handleCancelIntent();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleCancelIntent();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         render();
+    }
+
+    /** 从通知栏点了「取消」：进来先把正在跑的那个掐掉 */
+    private void handleCancelIntent() {
+        Intent intent = getIntent();
+        if (intent == null || !intent.getBooleanExtra(EXTRA_CANCEL, false)) {
+            return;
+        }
+        intent.removeExtra(EXTRA_CANCEL);
+        TaskQueue.Item running = queue.running();
+        if (running != null && queue.cancel(running)) {
+            Ui.snack(findViewById(android.R.id.content), "已取消");
+        }
     }
 
     @Override
@@ -113,21 +138,29 @@ public class QueueActivity extends AppCompatActivity implements TaskQueue.Listen
     }
 
     private void showItemActions(TaskQueue.Item item) {
-        String[] actions;
-        if (item.state == TaskQueue.State.FAILED) {
+        final String[] actions;
+        if (item.state == TaskQueue.State.RUNNING) {
+            actions = new String[]{"取消"};
+        } else if (item.state == TaskQueue.State.WAITING) {
+            actions = new String[]{"取消", "移除"};
+        } else if (item.state == TaskQueue.State.FAILED
+                || item.state == TaskQueue.State.CANCELLED) {
             actions = new String[]{"重试", "移除"};
-        } else if (item.state == TaskQueue.State.DONE || item.state == TaskQueue.State.WAITING) {
-            actions = new String[]{"移除"};
         } else {
-            actions = new String[]{"上传中，无法操作"};
+            actions = new String[]{"移除"};
         }
         new MaterialAlertDialogBuilder(this)
                 .setTitle(item.label)
                 .setItems(actions, (dialog, which) -> {
-                    if ("重试".equals(actions[which])) {
+                    String action = actions[which];
+                    if ("重试".equals(action)) {
                         queue.retry(item);
-                    } else if ("移除".equals(actions[which])) {
+                    } else if ("移除".equals(action)) {
                         queue.remove(item);
+                    } else if ("取消".equals(action)) {
+                        boolean ok = queue.cancel(item);
+                        Ui.snack(findViewById(android.R.id.content),
+                                ok ? "已取消" : "这个任务已经结束了");
                     }
                 })
                 .show();

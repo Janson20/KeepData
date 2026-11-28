@@ -74,6 +74,12 @@ public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.Holder> {
                 holder.status.setTextColor(holder.itemView.getContext().getColor(R.color.md_error));
                 holder.progress.setVisibility(View.GONE);
                 break;
+            case CANCELLED:
+                holder.status.setText("已取消");
+                holder.status.setTextColor(holder.itemView.getContext()
+                        .getColor(R.color.md_on_surface_variant));
+                holder.progress.setVisibility(View.GONE);
+                break;
             default:
                 holder.status.setText(upload ? "等待上传"
                         : install ? "等待安装" : download ? "等待下载" : "等待卸载");

@@ -148,7 +148,7 @@ public class QueueService extends Service implements TaskQueue.Listener {
                 new Intent(this, QueueActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -158,7 +158,17 @@ public class QueueService extends Service implements TaskQueue.Listener {
                 .setShowWhen(false)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setProgress(100, progress, indeterminate)
-                .setContentIntent(contentIntent)
-                .build();
+                .setContentIntent(contentIntent);
+
+        if (current != null) {
+            // 通知栏直接给个「取消」，不用先点进队列页
+            Intent cancel = new Intent(this, QueueActivity.class)
+                    .putExtra(QueueActivity.EXTRA_CANCEL, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent cancelIntent = PendingIntent.getActivity(this, 1, cancel,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(R.drawable.ic_cancel, "取消", cancelIntent);
+        }
+        return builder.build();
     }
 }

@@ -74,7 +74,15 @@ public final class BackupSync {
 
     /** 从云端把这个包的 apk 下到本地备份目录，返回文件列表。 */
     public static List<File> download(Context context, String pkg) throws IOException {
-        WebDavClient client = WebDavConfig.client(context);
+        return download(context, pkg, null);
+    }
+
+    /** 传入 client 是为了让调用方能在取消时 client.cancel() 掐断下载 */
+    public static List<File> download(Context context, String pkg, WebDavClient client)
+            throws IOException {
+        if (client == null) {
+            client = WebDavConfig.client(context);
+        }
         if (client == null) {
             throw new IOException("WebDAV 未启用");
         }

@@ -23,7 +23,7 @@ public final class TaskQueue {
     }
 
     public enum State {
-        WAITING, RUNNING, DONE, FAILED
+        WAITING, RUNNING, DONE, FAILED, CANCELLED
     }
 
     public static final class Item {
@@ -40,6 +40,10 @@ public final class TaskQueue {
         public final String url;
         public final int threads;
         transient long lastNotify;
+        /** 用户点了取消；跑着的任务在每个分片上检查它 */
+        public volatile boolean cancelRequested;
+        /** 停掉当前网络请求的把手（上传时挂 WebDavClient.cancel） */
+        public volatile Runnable cancelHook;
         public volatile State state = State.WAITING;
         public volatile String stage;
         public volatile long done;
@@ -102,6 +106,16 @@ public final class TaskQueue {
 
     public List<Item> snapshot() {
         return new ArrayList<>(items);
+    }
+
+    /** 当前正在跑的那个，没有就 null（通知栏的「取消」用它） */
+    public Item running() {
+        for (Item item : items) {
+            if (item.state == State.RUNNING) {
+                return item;
+            }
+        }
+        return null;
     }
 
     public int pendingCount() {
@@ -201,6 +215,40 @@ public final class TaskQueue {
         }
     }
 
+    /**
+     * 取消：排队的直接标掉；正在跑的置位并掐断当前的请求，
+     * 真正的收尾在 runLoop 的 catch 里做（看到 cancelRequested 就记成 CANCELLED）。
+     */
+    public boolean cancel(Item item) {
+        if (item == null) {
+            return false;
+        }
+        if (item.state == State.WAITING) {
+            item.state = State.CANCELLED;
+            item.error = "已取消";
+            persist();
+            notifyChanged();
+            if (pendingCount() == 0) {
+                QueueService.stop(context);
+            }
+            return true;
+        }
+        if (item.state == State.RUNNING) {
+            item.cancelRequested = true;
+            item.stage = "正在取消…";
+            Runnable hook = item.cancelHook;
+            if (hook != null) {
+                try {
+                    hook.run();
+                } catch (Throwable ignored) {
+                }
+            }
+            notifyChanged();
+            return true;
+        }
+        return false;
+    }
+
     public void retry(Item item) {
         if (item == null || item.state == State.RUNNING) {
             return;
@@ -209,6 +257,8 @@ public final class TaskQueue {
         item.error = null;
         item.stage = null;
         item.done = 0;
+        item.cancelRequested = false;
+        item.cancelHook = null;
         persist();
         notifyChanged();
         startWorker();
@@ -225,7 +275,7 @@ public final class TaskQueue {
 
     public void clearFinished() {
         for (Item item : items) {
-            if (item.state == State.DONE) {
+            if (item.state == State.DONE || item.state == State.CANCELLED) {
                 items.remove(item);
             }
         }
@@ -335,11 +385,19 @@ public final class TaskQueue {
                 task.state = State.DONE;
                 LogFile.write(context, "task done " + task.type + " " + task.pkg);
             } catch (Throwable t) {
-                task.state = State.FAILED;
-                task.error = Ui.error(t);
-                LogFile.write(context, "task failed " + task.type + " " + task.pkg
-                        + ": " + task.error);
+                // 取消时不管是 IOException 还是别的什么，都按「已取消」记，不报错
+                if (task.cancelRequested) {
+                    task.state = State.CANCELLED;
+                    task.error = "已取消";
+                    LogFile.write(context, "task cancelled " + task.type + " " + task.pkg);
+                } else {
+                    task.state = State.FAILED;
+                    task.error = Ui.error(t);
+                    LogFile.write(context, "task failed " + task.type + " " + task.pkg
+                            + ": " + task.error);
+                }
             }
+            task.cancelHook = null;
             persist();
             notifyChanged();
         }
@@ -364,12 +422,18 @@ public final class TaskQueue {
         }
         task.total = totalBytes;
         task.stage = "上传中";
-        BackupSync.upload(context, client, task.pkg, task.label, task.version, files,
-                (done, total) -> {
-                    task.done = done;
-                    task.total = total;
-                    maybeNotify(task);
-                });
+        // 取消时掐断当前这条请求，OkHttp 会抛 IOException，runLoop 记成「已取消」
+        task.cancelHook = client::cancel;
+        try {
+            BackupSync.upload(context, client, task.pkg, task.label, task.version, files,
+                    (done, total) -> {
+                        task.done = done;
+                        task.total = total;
+                        maybeNotify(task);
+                    });
+        } finally {
+            task.cancelHook = null;
+        }
         if (WebDavConfig.deleteLocal(context)) {
             ApkBackup.delete(context, task.pkg);
         }
@@ -381,7 +445,16 @@ public final class TaskQueue {
         if (files.isEmpty()) {
             task.stage = "下载中";
             notifyChanged();
-            files = BackupSync.download(context, task.pkg);
+            WebDavClient client = WebDavConfig.client(context);
+            if (client == null) {
+                throw new java.io.IOException("WebDAV 未启用");
+            }
+            task.cancelHook = client::cancel;
+            try {
+                files = BackupSync.download(context, task.pkg, client);
+            } finally {
+                task.cancelHook = null;
+            }
             downloaded = true;
         }
 
@@ -451,12 +524,14 @@ public final class TaskQueue {
                 task.total = total;
                 notifyChanged();
                 try {
+                    task.cancelHook = client::cancel;
                     BackupSync.upload(context, client, task.pkg, task.label, task.version, local,
                             (done, size) -> {
                                 task.done = done;
                                 task.total = size;
                                 maybeNotify(task);
                             });
+                    task.cancelHook = null;
                     uploaded = true;
                     if (WebDavConfig.deleteLocal(context)) {
                         ApkBackup.delete(context, task.pkg);
@@ -522,7 +597,7 @@ public final class TaskQueue {
                 task.done = done;
                 task.total = total;
                 maybeNotify(task);
-            });
+            }, () -> task.cancelRequested);
             if (!task.pkg.isEmpty()) {
                 // 从网上搜来的包，装之前必须先确认是同一个应用，否则会装成别的东西
                 String actual = packageOf(dest);
@@ -642,8 +717,10 @@ public final class TaskQueue {
                         o.optString("version"), o.optLong("addedAt"),
                         o.optBoolean("backup", false), o.optBoolean("keepData", true),
                         o.optString("url", null), o.optInt("threads", 16));
-                item.state = State.FAILED.name().equals(o.optString("state"))
-                        ? State.FAILED : State.WAITING;
+                String saved = o.optString("state");
+                item.state = State.FAILED.name().equals(saved) ? State.FAILED
+                        : State.CANCELLED.name().equals(saved) ? State.CANCELLED
+                        : State.WAITING;
                 item.error = o.optString("error", null);
                 items.add(item);
             }

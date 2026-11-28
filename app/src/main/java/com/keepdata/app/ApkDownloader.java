@@ -29,12 +29,22 @@ public final class ApkDownloader {
         void onProgress(long done, long total);
     }
 
+    /** 每个分片写盘前后问一句「还要不要下」，返回 true 就中止 */
+    public interface Cancel {
+        boolean isCancelled();
+    }
+
     public static final int MAX_THREADS = 200;
 
     private ApkDownloader() {
     }
 
     public static void download(String url, File dest, int threads, Progress progress) throws Exception {
+        download(url, dest, threads, progress, null);
+    }
+
+    public static void download(String url, File dest, int threads, Progress progress,
+                                Cancel cancel) throws Exception {
         int workers = Math.max(1, Math.min(MAX_THREADS, threads));
         OkHttpClient client = new OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
@@ -57,7 +67,7 @@ public final class ApkDownloader {
             rangeSupported = false;
         }
         if (!rangeSupported || workers == 1 || total < workers * 64 * 1024L) {
-            downloadSingle(client, url, dest, progress);
+            downloadSingle(client, url, dest, progress, cancel);
             return;
         }
 
@@ -79,7 +89,7 @@ public final class ApkDownloader {
                     long start = i * chunk;
                     long end = (i == workers - 1) ? length - 1 : start + chunk - 1;
                     futures.add(pool.submit(() -> {
-                        fetchRange(client, url, channel, start, end, done, length, progress);
+                        fetchRange(client, url, channel, start, end, done, length, progress, cancel);
                         return null;
                     }));
                 }
@@ -104,7 +114,7 @@ public final class ApkDownloader {
 
     private static void fetchRange(OkHttpClient client, String url, FileChannel channel,
                                    long start, long end, AtomicLong done, long total,
-                                   Progress progress) throws IOException {
+                                   Progress progress, Cancel cancel) throws IOException {
         Request request = new Request.Builder()
                 .url(url)
                 .header("Range", "bytes=" + start + "-" + end)
@@ -122,6 +132,9 @@ public final class ApkDownloader {
                 byte[] buffer = new byte[64 * 1024];
                 int len;
                 while ((len = in.read(buffer)) != -1) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        throw new IOException("已取消");
+                    }
                     ByteBuffer byteBuffer = ByteBuffer.wrap(buffer, 0, len);
                     while (byteBuffer.hasRemaining()) {
                         position += channel.write(byteBuffer, position);
@@ -136,7 +149,7 @@ public final class ApkDownloader {
     }
 
     private static void downloadSingle(OkHttpClient client, String url, File dest,
-                                       Progress progress) throws IOException {
+                                       Progress progress, Cancel cancel) throws IOException {
         Request request = new Request.Builder().url(url).build();
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
@@ -157,6 +170,9 @@ public final class ApkDownloader {
                 byte[] buffer = new byte[64 * 1024];
                 int len;
                 while ((len = in.read(buffer)) != -1) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        throw new IOException("已取消");
+                    }
                     out.write(buffer, 0, len);
                     done += len;
                     if (progress != null) {

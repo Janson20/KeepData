@@ -61,6 +61,7 @@
             android:name=".QueueActivity"
             android:exported="false"
             android:label="上传队列"
+            android:launchMode="singleTop"
             android:parentActivityName=".MainActivity" />
 
         <activity
