@@ -330,12 +330,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 exitSelection();
                 return true;
             }
-            if (id == R.id.action_batch_keep) {
-                confirmBatchUninstall(false);
-                return true;
-            }
-            if (id == R.id.action_batch_backup) {
-                confirmBatchUninstall(true);
+            if (id == R.id.action_batch_uninstall) {
+                showBatchActions();
                 return true;
             }
             return false;
@@ -994,21 +990,66 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         appAdapter.setSelection(selected, true);
     }
 
-    private void confirmBatchUninstall(boolean backupFirst) {
+    /** 多选后的「卸载」按钮，先给和单个应用一样的三种方式 */
+    private void showBatchActions() {
+        List<AppEntry> targets = selectedEntries();
+        if (targets.isEmpty()) {
+            Ui.snack(root, "还没有选中应用");
+            return;
+        }
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = getLayoutInflater().inflate(R.layout.sheet_actions, null);
+        bindSheetHeader(view, getDrawable(R.drawable.ic_archive),
+                "卸载选中的 " + targets.size() + " 个应用", "先选一种卸载方式");
+        LinearLayout container = view.findViewById(R.id.sheet_container);
+        boolean webdav = WebDavConfig.isConfigured(this);
+
+        addAction(container, R.drawable.ic_archive, "卸载（保留数据）", "只删应用本体，数据留在系统里",
+                () -> {
+                    sheet.dismiss();
+                    confirmBatchUninstall(false, true);
+                });
+        addAction(container, R.drawable.ic_download, "备份安装包并卸载",
+                webdav ? "备份后上传 WebDAV，本地不留" : "先把 APK 备份到本应用目录",
+                () -> {
+                    sheet.dismiss();
+                    confirmBatchUninstall(true, true);
+                });
+        addAction(container, R.drawable.ic_delete, "彻底卸载（清除数据）", "应用和数据一起删除，不可恢复",
+                () -> {
+                    sheet.dismiss();
+                    confirmBatchUninstall(false, false);
+                });
+
+        sheet.setContentView(view);
+        sheet.show();
+    }
+
+    private List<AppEntry> selectedEntries() {
         List<AppEntry> targets = new ArrayList<>();
         for (AppEntry entry : allApps) {
             if (selected.contains(entry.pkg)) {
                 targets.add(entry);
             }
         }
+        return targets;
+    }
+
+    private void confirmBatchUninstall(boolean backupFirst, boolean keepData) {
+        List<AppEntry> targets = selectedEntries();
         if (targets.isEmpty()) {
             Ui.snack(root, "还没有选中应用");
             return;
         }
 
-        StringBuilder message = new StringBuilder("卸载选中的 ")
-                .append(targets.size()).append(" 个应用？\n\n")
-                .append("数据都会留在系统里，重装同包名应用后自动恢复。");
+        StringBuilder message = new StringBuilder();
+        if (keepData) {
+            message.append("只移除应用本体，数据（登录状态、设置、文件）会留在系统里，")
+                    .append("重装同包名应用后自动恢复。\n\n");
+        } else {
+            message.append("应用和数据都会被删除，无法恢复。\n\n");
+        }
+        message.append("卸载选中的 ").append(targets.size()).append(" 个应用？");
         boolean risky = false;
         for (AppEntry entry : targets) {
             if (entry.framework || entry.system) {
@@ -1028,7 +1069,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         }
 
         new MaterialAlertDialogBuilder(this)
-                .setTitle("批量卸载")
+                .setTitle(keepData ? "批量卸载" : "批量彻底卸载")
                 .setMessage(message.toString())
                 .setNegativeButton("取消", null)
                 .setPositiveButton("开始", (dialog, which) -> {
@@ -1037,7 +1078,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                     int skipped = 0;
                     for (AppEntry entry : targets) {
                         TaskQueue.Item item = TaskQueue.get(this).enqueueUninstall(
-                                entry.pkg, entry.label, entry.version, backupFirst, true);
+                                entry.pkg, entry.label, entry.version, backupFirst, keepData);
                         if (item == null) {
                             skipped++;
                         } else {

@@ -459,9 +459,14 @@ public final class TaskQueue {
             }
         }
 
-        boolean backedUp = uploaded || !ApkBackup.existing(context, task.pkg).isEmpty();
-        new RecordStore(context).add(new RemovedRecord(task.pkg, task.label, task.version,
-                backedUp, System.currentTimeMillis()));
+        if (task.keepData) {
+            boolean backedUp = uploaded || !ApkBackup.existing(context, task.pkg).isEmpty();
+            new RecordStore(context).add(new RemovedRecord(task.pkg, task.label, task.version,
+                    backedUp, System.currentTimeMillis()));
+        } else {
+            // 彻底卸载：数据一起没了，不该再留「已卸载」记录
+            new RecordStore(context).remove(task.pkg);
+        }
         AppCache.remove(context, task.pkg);
     }
 
