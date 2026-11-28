@@ -123,7 +123,9 @@ public class QueueService extends Service implements TaskQueue.Listener {
         if (current != null) {
             boolean upload = current.type == TaskQueue.Type.UPLOAD;
             boolean install = current.type == TaskQueue.Type.INSTALL;
-            title = (upload ? "正在上传 " : install ? "正在安装 " : "正在卸载 ") + current.label;
+            boolean download = current.type == TaskQueue.Type.DOWNLOAD;
+            title = (upload ? "正在上传 " : install ? "正在安装 "
+                    : download ? "正在下载 " : "正在卸载 ") + current.label;
             if (current.total > 0) {
                 progress = (int) Math.min(100, current.done * 100 / current.total);
                 text = (current.stage == null ? "处理中" : current.stage)

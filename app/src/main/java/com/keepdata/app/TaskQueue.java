@@ -19,7 +19,7 @@ import java.util.concurrent.Executors;
 public final class TaskQueue {
 
     public enum Type {
-        UPLOAD, INSTALL, UNINSTALL
+        UPLOAD, INSTALL, UNINSTALL, DOWNLOAD
     }
 
     public enum State {
@@ -36,6 +36,10 @@ public final class TaskQueue {
         public final boolean backup;
         /** UNINSTALL 专用：卸载时保留数据 */
         public final boolean keepData;
+        /** DOWNLOAD 专用：直链和并发数 */
+        public final String url;
+        public final int threads;
+        transient long lastNotify;
         public volatile State state = State.WAITING;
         public volatile String stage;
         public volatile long done;
@@ -48,6 +52,11 @@ public final class TaskQueue {
 
         Item(Type type, String pkg, String label, String version, long addedAt,
              boolean backup, boolean keepData) {
+            this(type, pkg, label, version, addedAt, backup, keepData, null, 0);
+        }
+
+        Item(Type type, String pkg, String label, String version, long addedAt,
+             boolean backup, boolean keepData, String url, int threads) {
             this.type = type;
             this.pkg = pkg;
             this.label = label;
@@ -55,6 +64,8 @@ public final class TaskQueue {
             this.addedAt = addedAt;
             this.backup = backup;
             this.keepData = keepData;
+            this.url = url;
+            this.threads = threads;
         }
     }
 
@@ -140,6 +151,44 @@ public final class TaskQueue {
         QueueService.start(context);
         startWorker();
         return item;
+    }
+
+    /** 贴一个 apk 直链，多线程下载后直接安装 */
+    public Item enqueueDownload(String url, int threads) {
+        for (Item item : items) {
+            if (item.type == Type.DOWNLOAD && url.equals(item.url)
+                    && (item.state == State.WAITING || item.state == State.RUNNING)) {
+                return null;
+            }
+        }
+        String label = fileName(url);
+        Item item = new Item(Type.DOWNLOAD, "", label, "",
+                System.currentTimeMillis(), false, true, url, threads);
+        items.add(0, item);
+        persist();
+        notifyChanged();
+        QueueService.start(context);
+        startWorker();
+        return item;
+    }
+
+    private static String fileName(String url) {
+        String clean = url == null ? "" : url;
+        int query = clean.indexOf('?');
+        if (query >= 0) {
+            clean = clean.substring(0, query);
+        }
+        int slash = clean.lastIndexOf('/');
+        String name = slash >= 0 ? clean.substring(slash + 1) : clean;
+        return name.isEmpty() ? "download.apk" : name;
+    }
+
+    private void maybeNotify(Item task) {
+        long now = System.currentTimeMillis();
+        if (now - task.lastNotify > 200) {
+            task.lastNotify = now;
+            notifyChanged();
+        }
     }
 
     public void retry(Item item) {
@@ -258,7 +307,8 @@ public final class TaskQueue {
             final Item task = next;
             task.state = State.RUNNING;
             task.stage = task.type == Type.UPLOAD ? "上传中"
-                    : task.type == Type.INSTALL ? "准备中" : "备份中";
+                    : task.type == Type.INSTALL ? "准备中"
+                    : task.type == Type.DOWNLOAD ? "下载中" : "备份中";
             notifyChanged();
             LogFile.write(context, "task start " + task.type + " " + task.pkg);
 
@@ -267,6 +317,8 @@ public final class TaskQueue {
                     runUpload(task);
                 } else if (task.type == Type.INSTALL) {
                     runInstall(task);
+                } else if (task.type == Type.DOWNLOAD) {
+                    runDownload(task);
                 } else {
                     runUninstall(task);
                 }
@@ -306,7 +358,7 @@ public final class TaskQueue {
                 (done, total) -> {
                     task.done = done;
                     task.total = total;
-                    notifyChanged();
+                    maybeNotify(task);
                 });
         if (WebDavConfig.deleteLocal(context)) {
             ApkBackup.delete(context, task.pkg);
@@ -323,26 +375,7 @@ public final class TaskQueue {
             downloaded = true;
         }
 
-        task.stage = "安装中";
-        notifyChanged();
-
-        if (!ensureShell()) {
-            throw new java.io.IOException("Shizuku 没连上，连上后重试");
-        }
-        // pm install 由 system_server 执行，它读不了 /sdcard（SELinux fuse），
-        // 所以先拷到 /data/local/tmp（shell 能写、system_server 能读）再装。
-        List<File> readable = ApkBackup.forShell(context, files);
-        List<String> staged = stageForInstall(readable, task.pkg);
-        try {
-            ShellClient.Result result = shell.exec(buildInstallCommand(staged));
-            if (!result.ok()) {
-                throw new java.io.IOException(result.output == null || result.output.isEmpty()
-                        ? "安装失败" : result.output.trim());
-            }
-        } finally {
-            shell.exec("rm -rf \"/data/local/tmp/keepdata/" + task.pkg + "\"");
-        }
-
+        installFiles(task, files, task.pkg);
         new RecordStore(context).remove(task.pkg);
         if (downloaded) {
             ApkBackup.delete(context, task.pkg);
@@ -412,7 +445,7 @@ public final class TaskQueue {
                             (done, size) -> {
                                 task.done = done;
                                 task.total = size;
-                                notifyChanged();
+                                maybeNotify(task);
                             });
                     uploaded = true;
                     if (WebDavConfig.deleteLocal(context)) {
@@ -430,6 +463,58 @@ public final class TaskQueue {
         new RecordStore(context).add(new RemovedRecord(task.pkg, task.label, task.version,
                 backedUp, System.currentTimeMillis()));
         AppCache.remove(context, task.pkg);
+    }
+
+    private void installFiles(Item task, List<File> files, String tag) throws Exception {
+        task.stage = "安装中";
+        notifyChanged();
+        if (!ensureShell()) {
+            throw new java.io.IOException("Shizuku 没连上，连上后重试");
+        }
+        // pm install 由 system_server 执行，它读不了 /sdcard（SELinux fuse），
+        // 所以先拷到 /data/local/tmp（shell 能写、system_server 能读）再装。
+        List<File> readable = ApkBackup.forShell(context, files);
+        List<String> staged = stageForInstall(readable, tag);
+        try {
+            ShellClient.Result result = shell.exec(buildInstallCommand(staged));
+            if (!result.ok()) {
+                throw new java.io.IOException(result.output == null || result.output.isEmpty()
+                        ? "安装失败" : result.output.trim());
+            }
+        } finally {
+            shell.exec("rm -rf \"/data/local/tmp/keepdata/" + tag + "\"");
+        }
+    }
+
+    /** 贴直链下载一个 apk 再装，线程数由用户给（最多 200） */
+    private void runDownload(Item task) throws Exception {
+        task.stage = "下载中";
+        task.total = 0;
+        notifyChanged();
+
+        File dir = new File(Store.root(context), "download");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new java.io.IOException("无法创建下载目录");
+        }
+        String name = fileName(task.url);
+        if (!name.toLowerCase().endsWith(".apk")) {
+            name = name + ".apk";
+        }
+        File dest = new File(dir, name.replaceAll("[^A-Za-z0-9._-]", "_"));
+        LogFile.write(context, "download start " + task.url + " threads=" + task.threads);
+        try {
+            ApkDownloader.download(task.url, dest, task.threads, (done, total) -> {
+                task.done = done;
+                task.total = total;
+                maybeNotify(task);
+            });
+            installFiles(task, java.util.Collections.singletonList(dest),
+                    "dl" + Integer.toHexString(task.url.hashCode()));
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            dest.delete();
+        }
+        AppCache.refresh(context);
     }
 
     private static String buildInstallCommand(List<String> paths) {
@@ -478,6 +563,10 @@ public final class TaskQueue {
                 o.put("type", item.type.name());
                 o.put("backup", item.backup);
                 o.put("keepData", item.keepData);
+                if (item.url != null) {
+                    o.put("url", item.url);
+                    o.put("threads", item.threads);
+                }
                 o.put("pkg", item.pkg);
                 o.put("label", item.label);
                 o.put("version", item.version);
@@ -507,10 +596,12 @@ public final class TaskQueue {
                 }
                 String typeName = o.optString("type", Type.UPLOAD.name());
                 Type type = Type.UNINSTALL.name().equals(typeName) ? Type.UNINSTALL
-                        : Type.INSTALL.name().equals(typeName) ? Type.INSTALL : Type.UPLOAD;
+                        : Type.INSTALL.name().equals(typeName) ? Type.INSTALL
+                        : Type.DOWNLOAD.name().equals(typeName) ? Type.DOWNLOAD : Type.UPLOAD;
                 Item item = new Item(type, o.optString("pkg"), o.optString("label"),
                         o.optString("version"), o.optLong("addedAt"),
-                        o.optBoolean("backup", false), o.optBoolean("keepData", true));
+                        o.optBoolean("backup", false), o.optBoolean("keepData", true),
+                        o.optString("url", null), o.optInt("threads", 16));
                 item.state = State.FAILED.name().equals(o.optString("state"))
                         ? State.FAILED : State.WAITING;
                 item.error = o.optString("error", null);

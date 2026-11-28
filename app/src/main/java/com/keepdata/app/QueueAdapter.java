@@ -45,9 +45,10 @@ public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.Holder> {
         TaskQueue.Item item = items.get(position);
         boolean upload = item.type == TaskQueue.Type.UPLOAD;
         boolean install = item.type == TaskQueue.Type.INSTALL;
+        boolean download = item.type == TaskQueue.Type.DOWNLOAD;
 
         holder.name.setText(item.label);
-        holder.kind.setText(upload ? "上传" : install ? "安装" : "卸载");
+        holder.kind.setText(upload ? "上传" : install ? "安装" : download ? "下载" : "卸载");
         holder.pkg.setText(item.pkg);
 
         switch (item.state) {
@@ -74,7 +75,8 @@ public class QueueAdapter extends RecyclerView.Adapter<QueueAdapter.Holder> {
                 holder.progress.setVisibility(View.GONE);
                 break;
             default:
-                holder.status.setText(upload ? "等待上传" : install ? "等待安装" : "等待卸载");
+                holder.status.setText(upload ? "等待上传"
+                        : install ? "等待安装" : download ? "等待下载" : "等待卸载");
                 holder.status.setTextColor(holder.itemView.getContext()
                         .getColor(R.color.md_on_surface_variant));
                 holder.progress.setVisibility(View.GONE);

@@ -2,6 +2,7 @@ package com.keepdata.app;
 
 import android.os.Bundle;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -28,6 +29,10 @@ public class QueueActivity extends AppCompatActivity implements TaskQueue.Listen
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
         toolbar.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == R.id.action_add_download) {
+                showAddDownloadDialog();
+                return true;
+            }
             if (item.getItemId() == R.id.action_clear_done) {
                 queue.clearFinished();
                 return true;
@@ -74,6 +79,36 @@ public class QueueActivity extends AppCompatActivity implements TaskQueue.Listen
         list.setVisibility(isEmpty ? View.GONE : View.VISIBLE);
         int pending = queue.pendingCount();
         subtitle.setText(pending == 0 ? "空闲" : "还有 " + pending + " 个在排队");
+    }
+
+    /** 右上角「+」：贴一个 apk 直链，多线程下载后直接装 */
+    private void showAddDownloadDialog() {
+        View view = getLayoutInflater().inflate(R.layout.dialog_download, null);
+        EditText url = view.findViewById(R.id.et_download_url);
+        EditText threads = view.findViewById(R.id.et_download_threads);
+        threads.setText("16");
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("下载并安装 APK")
+                .setView(view)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("开始", (dialog, which) -> {
+                    String link = url.getText() == null ? "" : url.getText().toString().trim();
+                    View anchor = findViewById(android.R.id.content);
+                    if (!link.startsWith("http://") && !link.startsWith("https://")) {
+                        Ui.snack(anchor, "链接要以 http:// 或 https:// 开头");
+                        return;
+                    }
+                    int count = 16;
+                    try {
+                        count = Integer.parseInt(threads.getText().toString().trim());
+                    } catch (Throwable ignored) {
+                    }
+                    count = Math.max(1, Math.min(ApkDownloader.MAX_THREADS, count));
+                    TaskQueue.get(this).enqueueDownload(link, count);
+                    Ui.snack(anchor, "已加入任务队列，进度看通知");
+                })
+                .show();
     }
 
     private void showItemActions(TaskQueue.Item item) {
