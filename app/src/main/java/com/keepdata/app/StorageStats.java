@@ -2,8 +2,10 @@ package com.keepdata.app;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 用 /system/bin/dumpsys diskstats 取各包的数据大小。
@@ -33,6 +35,66 @@ public final class StorageStats {
         } catch (Throwable ignored) {
         }
         return out;
+    }
+
+    /**
+     * 探一下「已卸载应用的数据目录还在不在」。
+     *
+     * shell 读不进 /data/data/&lt;包名&gt;（0700 归应用 uid），但 stat 得到 —— 目录在
+     * 就说明 pm uninstall -k 留下的数据没被系统清理掉。一次查一批，命令别太长。
+     *
+     * 先用本应用自己的包做自检：连自己的目录都探不到（有些 ROM 的 SELinux 不给），
+     * 就返回 null 表示「不知道」，界面上不要瞎标「数据已丢失」。
+     */
+    public static Set<String> alive(ShellClient shell, List<String> pkgs, String selfPkg) {
+        if (shell == null || !shell.isReady() || pkgs == null || pkgs.isEmpty()) {
+            return null;
+        }
+        if (!exists(shell, selfPkg)) {
+            return null;
+        }
+        // 把本应用自己塞进待查列表：它一定有数据目录，循环里没报回来就说明整条命令没跑对
+        List<String> targets = new ArrayList<>(pkgs);
+        if (selfPkg != null && !selfPkg.isEmpty() && !targets.contains(selfPkg)) {
+            targets.add(selfPkg);
+        }
+        Set<String> out = new HashSet<>();
+        for (int start = 0; start < targets.size(); start += 40) {
+            int end = Math.min(targets.size(), start + 40);
+            StringBuilder command = new StringBuilder("for p in");
+            for (int i = start; i < end; i++) {
+                command.append(' ').append(targets.get(i));
+            }
+            command.append("; do [ -d \"/data/data/$p\" ] && echo $p; done 2>/dev/null");
+            try {
+                ShellClient.Result result = shell.exec(command.toString());
+                for (String line : result.output.split("\n")) {
+                    String name = line.trim();
+                    if (!name.isEmpty()) {
+                        out.add(name);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!out.contains(selfPkg)) {
+            // 自检没回来：这个 ROM 上探不准，返回「不知道」，界面不标丢失
+            return null;
+        }
+        out.remove(selfPkg);
+        return out;
+    }
+
+    private static boolean exists(ShellClient shell, String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        try {
+            ShellClient.Result result = shell.exec("[ -d \"/data/data/" + pkg + "\" ] && echo yes");
+            return result != null && result.output != null && result.output.contains("yes");
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     static void parse(String text, Map<String, Long> out) {

@@ -1,5 +1,6 @@
 package com.keepdata.app;
 
+import android.content.res.ColorStateList;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -8,6 +9,8 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.color.MaterialColors;
 
 import java.util.Collections;
 import java.util.List;
@@ -25,6 +28,8 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
     private Map<String, Long> dataSizes = Collections.emptyMap();
     private Map<String, Long> backupSizes = Collections.emptyMap();
     private Set<String> cloudPackages = Collections.emptySet();
+    /** 探过目录、确认数据已经被系统清理掉的包 */
+    private Set<String> lostData = Collections.emptySet();
 
     public RemovedAdapter(List<RemovedRecord> items, OnItemClickListener listener) {
         this.items = items;
@@ -46,6 +51,11 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
         this.cloudPackages = packages == null ? Collections.emptySet() : packages;
     }
 
+    public void setLostData(Set<String> packages) {
+        this.lostData = packages == null ? Collections.emptySet() : packages;
+        notifyDataSetChanged();
+    }
+
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -58,10 +68,27 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         RemovedRecord record = items.get(position);
         boolean cloud = cloudPackages.contains(record.pkg);
+        boolean lost = lostData.contains(record.pkg);
 
         holder.name.setText(record.label);
         holder.cloud.setVisibility(cloud ? View.VISIBLE : View.GONE);
-        holder.chip.setText(cloud ? "已上传" : record.backedUp ? "仅本地" : "无备份");
+
+        if (lost) {
+            holder.chip.setText("数据已丢失");
+            holder.chip.setBackgroundTintList(ColorStateList.valueOf(
+                    MaterialColors.getColor(holder.chip,
+                            com.google.android.material.R.attr.colorErrorContainer, 0)));
+            holder.chip.setTextColor(MaterialColors.getColor(holder.chip,
+                    com.google.android.material.R.attr.colorOnErrorContainer, 0));
+        } else {
+            holder.chip.setText(cloud ? "已上传" : record.backedUp ? "仅本地" : "无备份");
+            holder.chip.setBackgroundTintList(ColorStateList.valueOf(
+                    MaterialColors.getColor(holder.chip,
+                            com.google.android.material.R.attr.colorSurfaceVariant, 0)));
+            holder.chip.setTextColor(MaterialColors.getColor(holder.chip,
+                    com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
+        }
+
         holder.pkg.setText(record.pkg);
 
         StringBuilder meta = new StringBuilder(Ui.formatTime(record.time)).append(" 卸载");
@@ -72,6 +99,9 @@ public class RemovedAdapter extends RecyclerView.Adapter<RemovedAdapter.Holder> 
         Long backup = backupSizes.get(record.pkg);
         if (backup != null && backup > 0) {
             meta.append("  ·  备份 ").append(Ui.formatSize(backup));
+        }
+        if (lost) {
+            meta.append("  ·  数据目录已被清理");
         }
         holder.meta.setText(meta.toString());
 

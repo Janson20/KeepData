@@ -23,6 +23,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -38,6 +39,7 @@ import com.google.android.material.textfield.TextInputEditText;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -66,9 +68,12 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private final TaskQueue.Listener queueListener = () -> main.post(() -> {
         // 队列空下来再刷新，避免每个进度事件都刷新界面、发网络请求
         if (TaskQueue.get(this).pendingCount() == 0) {
-            applyFilter();
+            // 队列里可能刚卸载完一个包：记录、数据大小都要重取
+            statsLoaded = false;
             loadInstalledApps();
             loadCloudState();
+            loadStorageStats();
+            applyFilter();
         }
     });
 
@@ -111,6 +116,17 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private int bindRetries = 0;
     private String lastStateLog;
 
+    private MaterialToolbar toolbar;
+    /** 多选模式：长按进入，选中的包准备批量卸载 */
+    private boolean selecting;
+    private final Set<String> selected = new HashSet<>();
+    /** 探到的「数据目录还在」的包；null = 没探到，界面不标丢失 */
+    private Set<String> dataAlive;
+    /** 那次探测覆盖了哪些包，新加进来的记录不算丢失 */
+    private Set<String> probedPkgs;
+    private String sortMode = "name";
+    private long minSize;
+
     private Map<String, Long> dataSizes = new HashMap<>();
     private final Map<String, Long> backupSizes = new HashMap<>();
     private View cardState;
@@ -149,6 +165,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         filters = getSharedPreferences("filters", MODE_PRIVATE);
         showSystem = filters.getBoolean("show_system", false);
         showFramework = filters.getBoolean("show_framework", false);
+        sortMode = filters.getString("sort", "name");
+        minSize = filters.getLong("min_size", 0L);
         etSearch = findViewById(R.id.et_search);
         tvStats.setOnClickListener(v -> {
             if (!Store.hasPublicAccess(this)) {
@@ -161,13 +179,14 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         shell = new ShellClient(this);
         shell.setListener(this);
 
-        appAdapter = new AppListAdapter(this, shownApps, this::showAppActions);
+        appAdapter = new AppListAdapter(this, shownApps, this::onAppClick);
+        appAdapter.setOnItemLongClickListener(this::onAppLongClick);
         removedAdapter = new RemovedAdapter(removed, this::showRemovedActions);
 
         listView.setLayoutManager(new LinearLayoutManager(this));
         listView.setAdapter(appAdapter);
 
-        MaterialToolbar toolbar = findViewById(R.id.toolbar);
+        toolbar = findViewById(R.id.toolbar);
         toolbar.setOnMenuItemClickListener(this::onMenuItem);
         syncFilterMenu(toolbar);
         Ui.tintToolbarIcons(toolbar);
@@ -190,6 +209,19 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         });
 
         btnStateAction.setOnClickListener(v -> onStateAction());
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (selecting) {
+                    exitSelection();
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
 
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override
@@ -265,10 +297,62 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         if (frameworkItem != null) {
             frameworkItem.setChecked(showFramework);
         }
+        MenuItem sortName = menu.findItem(R.id.action_sort_name);
+        if (sortName != null) {
+            sortName.setChecked(!"size".equals(sortMode));
+        }
+        MenuItem sortSize = menu.findItem(R.id.action_sort_size);
+        if (sortSize != null) {
+            sortSize.setChecked("size".equals(sortMode));
+        }
+        MenuItem bigOnly = menu.findItem(R.id.action_filter_big);
+        if (bigOnly != null) {
+            bigOnly.setChecked(minSize > 0);
+        }
     }
 
     private boolean onMenuItem(MenuItem item) {
         int id = item.getItemId();
+        if (selecting) {
+            if (id == R.id.action_select_all) {
+                selectAllVisible();
+                return true;
+            }
+            if (id == R.id.action_select_cancel) {
+                exitSelection();
+                return true;
+            }
+            if (id == R.id.action_batch_keep) {
+                confirmBatchUninstall(false);
+                return true;
+            }
+            if (id == R.id.action_batch_backup) {
+                confirmBatchUninstall(true);
+                return true;
+            }
+            return false;
+        }
+        if (id == R.id.action_sort_name) {
+            sortMode = "name";
+            item.setChecked(true);
+            filters.edit().putString("sort", sortMode).apply();
+            applyFilter();
+            return true;
+        }
+        if (id == R.id.action_sort_size) {
+            sortMode = "size";
+            item.setChecked(true);
+            filters.edit().putString("sort", sortMode).apply();
+            applyFilter();
+            return true;
+        }
+        if (id == R.id.action_filter_big) {
+            minSize = minSize > 0 ? 0L : 100L * 1024 * 1024;
+            item.setChecked(minSize > 0);
+            filters.edit().putLong("min_size", minSize).apply();
+            applyFilter();
+            return true;
+        }
         if (id == R.id.action_help) {
             showHelp();
             return true;
@@ -487,33 +571,98 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private void applyFilter() {
         shownApps.clear();
         for (AppEntry entry : allApps) {
-            if (!isVisible(entry)) {
+            if (!isVisible(entry) || !matchesQuery(entry.label, entry.pkg)
+                    || !passesSizeFilter(entry.pkg)) {
                 continue;
             }
-            if (query.isEmpty()
-                    || entry.label.toLowerCase().contains(query)
-                    || entry.pkg.toLowerCase().contains(query)) {
-                shownApps.add(entry);
-            }
+            shownApps.add(entry);
         }
+        sortApps(shownApps);
         appAdapter.notifyDataSetChanged();
 
         removed.clear();
         for (RemovedRecord record : store.all()) {
-            if (query.isEmpty()
-                    || record.label.toLowerCase().contains(query)
-                    || record.pkg.toLowerCase().contains(query)) {
-                removed.add(record);
+            if (!matchesQuery(record.label, record.pkg) || !passesSizeFilter(record.pkg)) {
+                continue;
             }
+            removed.add(record);
         }
+        sortRemoved(removed);
         backupSizes.clear();
         for (RemovedRecord record : removed) {
             backupSizes.put(record.pkg, ApkBackup.totalSize(this, record.pkg));
         }
         removedAdapter.setCloudPackages(cloudPkgs);
         removedAdapter.setBackupSizes(backupSizes);
+        removedAdapter.setLostData(lostData());
         updateStats();
         updateEmpty();
+    }
+
+    private boolean matchesQuery(String label, String pkg) {
+        return query.isEmpty()
+                || label.toLowerCase().contains(query)
+                || pkg.toLowerCase().contains(query);
+    }
+
+    /** 没读到数据大小时不过滤，否则 Shizuku 没连上会把列表刷成空的 */
+    private boolean passesSizeFilter(String pkg) {
+        if (minSize <= 0 || dataSizes == null || dataSizes.isEmpty()) {
+            return true;
+        }
+        Long size = dataSizes.get(pkg);
+        return size != null && size >= minSize;
+    }
+
+    private long sizeOf(String pkg) {
+        Long size = dataSizes == null ? null : dataSizes.get(pkg);
+        return size == null ? -1L : size;
+    }
+
+    private void sortApps(List<AppEntry> list) {
+        if ("size".equals(sortMode)) {
+            Collections.sort(list, (a, b) -> {
+                long sa = sizeOf(a.pkg);
+                long sb = sizeOf(b.pkg);
+                if (sa != sb) {
+                    return Long.compare(sb, sa);
+                }
+                return a.label.compareToIgnoreCase(b.label);
+            });
+            return;
+        }
+        Collections.sort(list, (a, b) -> a.label.compareToIgnoreCase(b.label));
+    }
+
+    private void sortRemoved(List<RemovedRecord> list) {
+        if ("size".equals(sortMode)) {
+            Collections.sort(list, (a, b) -> {
+                long sa = sizeOf(a.pkg);
+                long sb = sizeOf(b.pkg);
+                if (sa != sb) {
+                    return Long.compare(sb, sa);
+                }
+                return a.label.compareToIgnoreCase(b.label);
+            });
+            return;
+        }
+        Collections.sort(list, (a, b) -> a.label.compareToIgnoreCase(b.label));
+    }
+
+    /** 探测覆盖过、但现在目录没了的包 */
+    private boolean isLost(RemovedRecord record) {
+        return dataAlive != null && probedPkgs != null
+                && probedPkgs.contains(record.pkg) && !dataAlive.contains(record.pkg);
+    }
+
+    private Set<String> lostData() {
+        Set<String> lost = new HashSet<>();
+        for (RemovedRecord record : removed) {
+            if (isLost(record)) {
+                lost.add(record.pkg);
+            }
+        }
+        return lost;
     }
 
     /** 系统应用、框架应用默认不显示，各自一个开关控制。 */
@@ -528,6 +677,9 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     }
 
     private void setTab(int index) {
+        if (selecting) {
+            exitSelection();
+        }
         tab = index;
         listView.setAdapter(index == 0 ? appAdapter : removedAdapter);
         updateStats();
@@ -585,13 +737,24 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         statsLoading = true;
         io.execute(() -> {
             Map<String, Long> sizes = StorageStats.query(shell);
+            List<String> pkgs = new ArrayList<>();
+            for (RemovedRecord record : store.all()) {
+                pkgs.add(record.pkg);
+            }
+            // 探不出结果时是 null：宁可啥也不标，也不要误报「数据已丢失」
+            Set<String> alive = StorageStats.alive(shell, pkgs, getPackageName());
+            final Set<String> probed = alive == null ? null : new HashSet<>(pkgs);
             main.post(() -> {
                 statsLoading = false;
                 statsLoaded = true;
                 dataSizes = sizes;
+                dataAlive = alive;
+                probedPkgs = probed;
                 appAdapter.setDataSizes(sizes);
                 removedAdapter.setDataSizes(sizes);
+                removedAdapter.setLostData(lostData());
                 updateStats();
+                updateEmpty();
             });
         });
     }
@@ -641,14 +804,158 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
             if (backup > 0) {
                 text.append("  ·  备份 ").append(Ui.formatSize(backup));
             }
+            int lost = lostData().size();
+            if (lost > 0) {
+                text.append("  ·  ").append(lost).append(" 条数据已丢失");
+            }
             tvStats.setText(text.toString());
+        }
+        if (minSize > 0 && (dataSizes == null || dataSizes.isEmpty())) {
+            tvStats.append("  ·  未读到数据大小，筛选没生效");
         }
         if (!Store.hasPublicAccess(this)) {
             tvStats.append("  ·  存在应用内");
         }
     }
 
-    // -------------------------------------------------------------- actions UI
+    // -------------------------------------------------------------- 多选批量
+
+    private void onAppClick(AppEntry entry) {
+        if (selecting) {
+            toggleSelected(entry.pkg);
+            return;
+        }
+        showAppActions(entry);
+    }
+
+    /** 长按进入多选，再点别的行就是加选 */
+    private void onAppLongClick(AppEntry entry) {
+        if (tab != 0) {
+            return;
+        }
+        if (!selecting) {
+            selecting = true;
+            selected.clear();
+            enterSelectionUi();
+        }
+        toggleSelected(entry.pkg);
+    }
+
+    private void toggleSelected(String pkg) {
+        if (!selected.remove(pkg)) {
+            selected.add(pkg);
+        }
+        if (selected.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        updateSelectionTitle();
+        appAdapter.setSelection(selected, true);
+    }
+
+    private void updateSelectionTitle() {
+        toolbar.setTitle("已选 " + selected.size() + " 项");
+    }
+
+    private void enterSelectionUi() {
+        toolbar.setNavigationIcon(R.drawable.ic_close);
+        toolbar.setNavigationOnClickListener(v -> exitSelection());
+        toolbar.setSubtitle(null);
+        toolbar.getMenu().clear();
+        toolbar.inflateMenu(R.menu.menu_select);
+        Ui.tintToolbarIcons(toolbar);
+        updateSelectionTitle();
+        appAdapter.setSelection(selected, true);
+    }
+
+    private void exitSelection() {
+        if (!selecting && selected.isEmpty()) {
+            return;
+        }
+        selecting = false;
+        selected.clear();
+        appAdapter.setSelection(selected, false);
+        toolbar.setNavigationIcon(null);
+        toolbar.setNavigationOnClickListener(null);
+        toolbar.setTitle(R.string.app_name);
+        toolbar.setSubtitle(R.string.app_subtitle);
+        toolbar.getMenu().clear();
+        toolbar.inflateMenu(R.menu.menu_main);
+        syncFilterMenu(toolbar);
+        Ui.tintToolbarIcons(toolbar);
+    }
+
+    private void selectAllVisible() {
+        selected.clear();
+        for (AppEntry entry : shownApps) {
+            selected.add(entry.pkg);
+        }
+        if (selected.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        updateSelectionTitle();
+        appAdapter.setSelection(selected, true);
+    }
+
+    private void confirmBatchUninstall(boolean backupFirst) {
+        List<AppEntry> targets = new ArrayList<>();
+        for (AppEntry entry : allApps) {
+            if (selected.contains(entry.pkg)) {
+                targets.add(entry);
+            }
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+
+        StringBuilder message = new StringBuilder("卸载选中的 ")
+                .append(targets.size()).append(" 个应用？\n\n")
+                .append("数据都会留在系统里，重装同包名应用后自动恢复。");
+        boolean risky = false;
+        for (AppEntry entry : targets) {
+            if (entry.framework || entry.system) {
+                risky = true;
+                break;
+            }
+        }
+        if (risky) {
+            message.append("\n\n其中包含系统/框架应用：可能只能卸载更新，也可能直接失败。");
+        }
+        if (backupFirst) {
+            message.append(WebDavConfig.isConfigured(this)
+                    ? "\n\n先备份安装包并上传 WebDAV，再卸载，全部丢进任务队列。"
+                    : "\n\n先备份安装包再卸载，全部丢进任务队列。");
+        } else {
+            message.append("\n\n全部丢进任务队列，一个一个跑。");
+        }
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("批量卸载")
+                .setMessage(message.toString())
+                .setNegativeButton("取消", null)
+                .setPositiveButton("开始", (dialog, which) -> {
+                    ensureNotificationPermission();
+                    int queued = 0;
+                    int skipped = 0;
+                    for (AppEntry entry : targets) {
+                        TaskQueue.Item item = TaskQueue.get(this).enqueueUninstall(
+                                entry.pkg, entry.label, entry.version, backupFirst, true);
+                        if (item == null) {
+                            skipped++;
+                        } else {
+                            queued++;
+                        }
+                    }
+                    exitSelection();
+                    StringBuilder text = new StringBuilder("已加入队列 ").append(queued).append(" 个");
+                    if (skipped > 0) {
+                        text.append("，跳过 ").append(skipped).append(" 个（已在队列里）");
+                    }
+                    Ui.snack(root, text.toString());
+                })
+                .show();
+    }
 
     private void showAppActions(AppEntry entry) {
         BottomSheetDialog sheet = new BottomSheetDialog(this);
@@ -688,13 +995,18 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         List<File> files = ApkBackup.existing(this, record.pkg);
         BottomSheetDialog sheet = new BottomSheetDialog(this);
         View view = getLayoutInflater().inflate(R.layout.sheet_actions, null);
-        bindSheetHeader(view, getDrawable(R.drawable.ic_archive), record.label,
-                record.pkg + "  ·  卸载于 " + Ui.formatTime(record.time));
+        String subtitle = record.pkg + "  ·  卸载于 " + Ui.formatTime(record.time);
+        if (isLost(record)) {
+            subtitle += "\n数据目录已被系统清理，重装也回不来";
+        }
+        bindSheetHeader(view, getDrawable(R.drawable.ic_archive), record.label, subtitle);
         LinearLayout container = view.findViewById(R.id.sheet_container);
 
+        boolean lost = isLost(record);
         if (!files.isEmpty() || WebDavConfig.isConfigured(this)) {
             addAction(container, R.drawable.ic_restore, "重新安装",
-                    files.isEmpty() ? "从 WebDAV 下载后安装" : "数据会自动恢复",
+                    lost ? "数据已经没了，只会装回应用"
+                            : files.isEmpty() ? "从 WebDAV 下载后安装" : "数据会自动恢复",
                     () -> {
                         sheet.dismiss();
                         doReinstall(record);
@@ -1052,7 +1364,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 + "启动一个 shell 身份的服务，本应用借它的权限执行 pm 命令。\n\n"
                 + "注意事项\n"
                 + "· 手机重启后 Shizuku 需要重新启动一次\n"
-                + "· 部分系统的「空间清理」可能清掉已卸载应用留下的数据\n"
+                + "· 部分系统的「空间清理」可能清掉已卸载应用留下的数据；"
+                + "本应用会去探 /data/data 还在不在，被清掉的记录会标红\n"
                 + "· 换签名重装同名应用也能读到旧数据，只装可信来源\n"
                 + "· 系统应用可能只能卸载更新，或者直接失败\n"
                 + "· 「系统应用 / 框架应用」在右上角菜单里，默认关，打开后才会列出对应类别\n"

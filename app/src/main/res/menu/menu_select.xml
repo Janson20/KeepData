@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/action_batch_keep"
+        android:title="卸载保数据"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_select_all"
+        android:title="全选"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_batch_backup"
+        android:title="备份安装包并卸载"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_select_cancel"
+        android:title="取消选择"
+        app:showAsAction="never" />
+
+</menu>

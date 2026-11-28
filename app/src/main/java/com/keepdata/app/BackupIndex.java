@@ -6,15 +6,64 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** WebDAV 上的备份索引（index.json），记录每个包存了哪些 apk。 */
+/**
+ * WebDAV 上的备份索引（index.json），记录每个包存了哪些 apk，以及大小和校验值。
+ *
+ * 老版本索引的 files 是纯文件名字符串数组，这里两种都能读：
+ * 只有名字时不做校验，新版本写的是 {"name","size","sha256"} 对象。
+ */
 public class BackupIndex {
+
+    public static class FileInfo {
+        public String name = "";
+        public long size;
+        /** 老索引没有，空串表示不校验 */
+        public String sha256 = "";
+
+        public FileInfo() {
+        }
+
+        public FileInfo(String name, long size, String sha256) {
+            this.name = name;
+            this.size = size;
+            this.sha256 = sha256 == null ? "" : sha256;
+        }
+
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("name", name);
+                o.put("size", size);
+                if (!sha256.isEmpty()) {
+                    o.put("sha256", sha256);
+                }
+            } catch (Throwable ignored) {
+            }
+            return o;
+        }
+
+        public static FileInfo from(Object value) {
+            if (value instanceof JSONObject) {
+                JSONObject o = (JSONObject) value;
+                String name = o.optString("name", "");
+                if (name.isEmpty()) {
+                    return null;
+                }
+                return new FileInfo(name, o.optLong("size", 0L), o.optString("sha256", ""));
+            }
+            if (value instanceof String && !((String) value).isEmpty()) {
+                return new FileInfo((String) value, 0L, "");
+            }
+            return null;
+        }
+    }
 
     public static class Item {
         public String pkg = "";
         public String label = "";
         public String version = "";
         public long time;
-        public List<String> files = new ArrayList<>();
+        public List<FileInfo> files = new ArrayList<>();
 
         public JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -24,8 +73,8 @@ public class BackupIndex {
                 o.put("version", version);
                 o.put("time", time);
                 JSONArray array = new JSONArray();
-                for (String name : files) {
-                    array.put(name);
+                for (FileInfo info : files) {
+                    array.put(info.toJson());
                 }
                 o.put("files", array);
             } catch (Throwable ignored) {
@@ -42,9 +91,9 @@ public class BackupIndex {
             JSONArray array = o.optJSONArray("files");
             if (array != null) {
                 for (int i = 0; i < array.length(); i++) {
-                    String name = array.optString(i, "");
-                    if (!name.isEmpty()) {
-                        item.files.add(name);
+                    FileInfo info = FileInfo.from(array.opt(i));
+                    if (info != null) {
+                        item.files.add(info);
                     }
                 }
             }

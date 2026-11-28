@@ -46,14 +46,18 @@ public final class BackupSync {
         }
         long uploadedBefore = 0L;
 
-        List<String> names = new ArrayList<>();
+        // 先算好大小和摘要再传：以后下载回来就能核对有没有坏
+        List<BackupIndex.FileInfo> infos = new ArrayList<>();
         for (File file : files) {
+            infos.add(new BackupIndex.FileInfo(file.getName(), file.length(), Hash.sha256(file)));
+        }
+        for (int i = 0; i < files.size(); i++) {
+            File file = files.get(i);
             final long offset = uploadedBefore;
             final long total = totalBytes;
             client.put(dir + "/" + file.getName(), file, listener == null ? null
                     : (uploaded, ignored) -> listener.onProgress(offset + uploaded, total));
             uploadedBefore += file.length();
-            names.add(file.getName());
         }
 
         BackupIndex index = fetchIndex(client);
@@ -62,7 +66,7 @@ public final class BackupSync {
         item.label = label;
         item.version = version;
         item.time = System.currentTimeMillis();
-        item.files = names;
+        item.files = infos;
         index.put(item);
         pushIndex(context, client, index);
         return item;
@@ -85,9 +89,17 @@ public final class BackupSync {
             throw new IOException("无法创建备份目录");
         }
         List<File> out = new ArrayList<>();
-        for (String name : item.files) {
-            File target = new File(dir, name);
-            client.get("apk/" + pkg + "/" + name, target);
+        for (BackupIndex.FileInfo info : item.files) {
+            File target = new File(dir, info.name);
+            client.get("apk/" + pkg + "/" + info.name, target);
+            // 下完立刻核对：坏包直接装会报「解析包失败」，还不如在这儿说清楚
+            String problem = Hash.check(target, info.size, info.sha256);
+            if (problem != null) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                LogFile.write(context, "verify failed " + pkg + "/" + info.name + ": " + problem);
+                throw new IOException("安装包校验失败（" + info.name + "）：" + problem);
+            }
             out.add(target);
         }
         return out;

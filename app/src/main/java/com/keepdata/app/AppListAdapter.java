@@ -1,7 +1,7 @@
 package com.keepdata.app;
 
 import android.content.Context;
-import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -11,9 +11,12 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.color.MaterialColors;
+
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> {
 
@@ -21,19 +24,41 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
         void onItemClick(AppEntry entry);
     }
 
+    /** 长按进入多选（批量卸载） */
+    public interface OnItemLongClickListener {
+        void onItemLongClick(AppEntry entry);
+    }
+
     private final Context context;
     private final List<AppEntry> items;
     private final OnItemClickListener listener;
+    private OnItemLongClickListener longListener;
     private Map<String, Long> dataSizes = Collections.emptyMap();
+    private Set<String> selected = Collections.emptySet();
+    private boolean selecting;
+    private final int highlightColor;
 
     public AppListAdapter(Context context, List<AppEntry> items, OnItemClickListener listener) {
         this.context = context.getApplicationContext();
         this.items = items;
         this.listener = listener;
+        this.highlightColor = MaterialColors.getColor(context,
+                com.google.android.material.R.attr.colorSecondaryContainer, Color.TRANSPARENT);
+    }
+
+    public void setOnItemLongClickListener(OnItemLongClickListener listener) {
+        this.longListener = listener;
     }
 
     public void setDataSizes(Map<String, Long> sizes) {
         this.dataSizes = sizes == null ? Collections.emptyMap() : sizes;
+        notifyDataSetChanged();
+    }
+
+    /** 多选模式：选中的行铺一层 secondaryContainer */
+    public void setSelection(Set<String> selected, boolean selecting) {
+        this.selected = selected == null ? Collections.emptySet() : selected;
+        this.selecting = selecting;
         notifyDataSetChanged();
     }
 
@@ -76,10 +101,21 @@ public class AppListAdapter extends RecyclerView.Adapter<AppListAdapter.Holder> 
         } else {
             holder.tag.setVisibility(View.GONE);
         }
+
+        boolean checked = selecting && selected.contains(entry.pkg);
+        holder.itemView.setBackgroundColor(checked ? highlightColor : Color.TRANSPARENT);
+
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) {
                 listener.onItemClick(entry);
             }
+        });
+        holder.itemView.setOnLongClickListener(v -> {
+            if (longListener != null) {
+                longListener.onItemLongClick(entry);
+                return true;
+            }
+            return false;
         });
     }
 

@@ -15,6 +15,29 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_sort"
+        android:title="排序方式"
+        app:showAsAction="never">
+        <menu>
+            <group android:checkableBehavior="single">
+                <item
+                    android:id="@+id/action_sort_name"
+                    android:checked="true"
+                    android:title="按名称" />
+                <item
+                    android:id="@+id/action_sort_size"
+                    android:title="按数据大小" />
+            </group>
+        </menu>
+    </item>
+
+    <item
+        android:id="@+id/action_filter_big"
+        android:checkable="true"
+        android:title="只看大于 100 MB"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_queue"
         android:icon="@drawable/ic_queue"
         android:title="任务队列"

@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -38,6 +39,9 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialButton btnBattery;
     private TextView tvBattery;
     private TextView tvStatus;
+    private MaterialButton btnMigrateUp;
+    private MaterialButton btnMigrateDown;
+    private TextView tvMigrate;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
 
@@ -64,6 +68,9 @@ public class SettingsActivity extends AppCompatActivity {
         tvBattery = findViewById(R.id.tv_battery);
         tvStatus = findViewById(R.id.tv_status);
         switchAutoQueue = findViewById(R.id.switch_auto_queue);
+        btnMigrateUp = findViewById(R.id.btn_migrate_up);
+        btnMigrateDown = findViewById(R.id.btn_migrate_down);
+        tvMigrate = findViewById(R.id.tv_migrate);
 
         SharedPreferences prefs = WebDavConfig.prefs(this);
         switchEnable.setChecked(prefs.getBoolean("enabled", false));
@@ -92,6 +99,8 @@ public class SettingsActivity extends AppCompatActivity {
 
         btnBattery.setOnClickListener(v -> requestBackgroundPermission());
         btnTest.setOnClickListener(v -> testConnection());
+        btnMigrateUp.setOnClickListener(v -> migrate(true));
+        btnMigrateDown.setOnClickListener(v -> migrate(false));
         updateEnabledState();
         updateBatteryState();
     }
@@ -175,6 +184,72 @@ public class SettingsActivity extends AppCompatActivity {
         switchDelete.setEnabled(enabled);
         btnTest.setEnabled(enabled);
         tvStatus.setText(enabled ? "填好地址后点「测试连接」验证" : "未启用，卸载时不会上传");
+    }
+
+    /** 换手机：把记录 + 设置塞进云端一个 JSON，或者反过来拉回来 */
+    private void migrate(boolean upload) {
+        if (!WebDavConfig.isConfigured(this)) {
+            tvMigrate.setText("先在上面启用 WebDAV 并填好地址");
+            return;
+        }
+        if (!upload) {
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("从云端恢复？")
+                    .setMessage("会把云端的记录合并进来（同包名的跳过），"
+                            + "并用云端的设置覆盖这一页，包括账号密码。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("恢复", (dialog, which) -> runMigrate(false))
+                    .show();
+            return;
+        }
+        runMigrate(true);
+    }
+
+    private void runMigrate(final boolean upload) {
+        save();
+        btnMigrateUp.setEnabled(false);
+        btnMigrateDown.setEnabled(false);
+        tvMigrate.setText(upload ? "正在上传…" : "正在下载…");
+        io.execute(() -> {
+            String message;
+            try {
+                if (upload) {
+                    Migrate.Result result = Migrate.exportTo(this, WebDavConfig.client(this));
+                    message = "已上传 " + result.records + " 条记录和设置";
+                } else {
+                    Migrate.Result result = Migrate.importFrom(this);
+                    message = "云端 " + result.records + " 条记录，新增 " + result.added
+                            + " 条；设置已覆盖";
+                }
+            } catch (Throwable t) {
+                message = "失败：" + Ui.error(t);
+            }
+            final String text = message;
+            runOnUiThread(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                btnMigrateUp.setEnabled(true);
+                btnMigrateDown.setEnabled(true);
+                tvMigrate.setText(text);
+                if (!upload) {
+                    reloadFields();
+                }
+            });
+        });
+    }
+
+    /** 恢复设置后把这一页刷新一遍，不然看着像没生效 */
+    private void reloadFields() {
+        SharedPreferences prefs = WebDavConfig.prefs(this);
+        switchEnable.setChecked(prefs.getBoolean("enabled", false));
+        switchInsecure.setChecked(prefs.getBoolean("insecure", false));
+        switchDelete.setChecked(prefs.getBoolean("delete_local", true));
+        etUrl.setText(prefs.getString("url", ""));
+        etUser.setText(prefs.getString("user", ""));
+        etPass.setText(prefs.getString("pass", ""));
+        switchAutoQueue.setChecked(WebDavConfig.autoQueue(this));
+        updateEnabledState();
     }
 
     private void testConnection() {
