@@ -1,7 +1,14 @@
 package com.keepdata.app;
 
+import android.graphics.drawable.Drawable;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 
+import androidx.core.graphics.drawable.DrawableCompat;
+
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.text.SimpleDateFormat;
@@ -11,6 +18,36 @@ import java.util.Locale;
 public final class Ui {
 
     private Ui() {
+    }
+
+    /**
+     * 工具栏图标统一按主题着色。矢量图里写死 #FF000000 在深色模式下就是一块黑，
+     * 加了 android:tint 也怕哪个漏了，所以每个 Activity 都从这里过一遍。
+     */
+    public static void tintToolbarIcons(MaterialToolbar toolbar) {
+        if (toolbar == null) {
+            return;
+        }
+        int color = MaterialColors.getColor(toolbar,
+                com.google.android.material.R.attr.colorOnSurface);
+
+        Menu menu = toolbar.getMenu();
+        for (int i = 0; i < menu.size(); i++) {
+            MenuItem item = menu.getItem(i);
+            Drawable icon = item.getIcon();
+            if (icon != null) {
+                Drawable tinted = icon.mutate();
+                DrawableCompat.setTint(tinted, color);
+                item.setIcon(tinted);
+            }
+        }
+
+        Drawable navigation = toolbar.getNavigationIcon();
+        if (navigation != null) {
+            Drawable tinted = navigation.mutate();
+            DrawableCompat.setTint(tinted, color);
+            toolbar.setNavigationIcon(tinted);
+        }
     }
 
     public static void snack(View anchor, String text) {

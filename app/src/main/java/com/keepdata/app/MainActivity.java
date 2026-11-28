@@ -26,14 +26,12 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.textfield.TextInputEditText;
@@ -172,7 +170,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setOnMenuItemClickListener(this::onMenuItem);
         syncFilterMenu(toolbar);
-        tintMenuIcon(toolbar);
+        Ui.tintToolbarIcons(toolbar);
 
         tabs.addTab(tabs.newTab().setText(R.string.tab_installed));
         tabs.addTab(tabs.newTab().setText(R.string.tab_removed));
@@ -255,17 +253,6 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         shell.unbind();
         io.shutdownNow();
         super.onDestroy();
-    }
-
-    /** 工具栏图标跟随主题着色，深色模式下才不会是一坨黑 */
-    private void tintMenuIcon(MaterialToolbar toolbar) {
-        int color = MaterialColors.getColor(toolbar, com.google.android.material.R.attr.colorOnSurface);
-        MenuItem settings = toolbar.getMenu().findItem(R.id.action_settings);
-        if (settings != null && settings.getIcon() != null) {
-            Drawable icon = settings.getIcon().mutate();
-            DrawableCompat.setTint(icon, color);
-            settings.setIcon(icon);
-        }
     }
 
     private void syncFilterMenu(MaterialToolbar toolbar) {

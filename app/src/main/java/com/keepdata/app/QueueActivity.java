@@ -28,6 +28,7 @@ public class QueueActivity extends AppCompatActivity implements TaskQueue.Listen
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
+        Ui.tintToolbarIcons(toolbar);
         toolbar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_add_download) {
                 showAddDownloadDialog();
