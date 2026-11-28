@@ -107,6 +107,11 @@ Android 上实现「卸载应用但保留数据」，重装同一包名的应用
 **安全**：下载完先用 `getPackageArchiveInfo` 读出包名，和记录里的比，对不上直接丢掉 ——
 不会因为搜错仓库就装上另一个应用。装好后这条记录自动删掉，数据照常接回去。
 
+**下载走加速**：release 包默认套一层 `https://gh-proxy.com/`（拼成
+`https://gh-proxy.com/https://github.com/...`），国内直连 github 的下包地址经常龟速。
+搜索用的 api.github.com 不走代理。设置里能改这个前缀，清空就是直连；手动「+」粘贴的
+GitHub 直链也会自动套上。
+
 GitHub 未授权每小时只有 60 次请求（一次搜索 1 次 + 每个候选查 release 1 次），
 所以结果按包名缓存：搜到存一天，没搜到只存十分钟。不够用的话在设置里填一个只读令牌
 （github.com/settings/tokens，不用勾任何权限），上限变成 5000 次/小时。

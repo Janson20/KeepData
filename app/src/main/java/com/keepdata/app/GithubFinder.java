@@ -95,6 +95,35 @@ public final class GithubFinder {
         return prefs(context).getString("token", "");
     }
 
+    /** 默认走这个加速前缀下 release 包；清空就是直连 github.com */
+    public static final String DEFAULT_PROXY = "https://gh-proxy.com/";
+
+    public static String proxy(Context context) {
+        String value = prefs(context).getString("proxy", DEFAULT_PROXY);
+        return value == null ? "" : value.trim();
+    }
+
+    /**
+     * 给 release 下载地址套一层加速前缀：https://gh-proxy.com/https://github.com/...
+     * 不是 GitHub 的、或者已经套过的原样返回。只影响下载，API 搜索还是直连。
+     */
+    public static String downloadUrl(Context context, String url) {
+        if (url == null || url.isEmpty()) {
+            return url;
+        }
+        String proxy = proxy(context);
+        if (proxy.isEmpty() || url.startsWith(proxy)) {
+            return url;
+        }
+        boolean github = url.startsWith("https://github.com/")
+                || url.startsWith("http://github.com/")
+                || url.startsWith("https://objects.githubusercontent.com/");
+        if (!github) {
+            return url;
+        }
+        return proxy.endsWith("/") ? proxy + url : proxy + "/" + url;
+    }
+
     public static List<Candidate> find(Context context, String label, String pkg) throws IOException {
         final String key = "cache_" + (pkg == null || pkg.isEmpty() ? label : pkg);
         List<Candidate> cached = readCache(context, key);

@@ -163,15 +163,17 @@ public final class TaskQueue {
      * 数据就自动接回去了。从 GitHub 搜到的安装包走这条路。
      */
     public Item enqueueDownload(String url, int threads, String expectPkg) {
+        // GitHub 的直链先套加速前缀（见 GithubFinder.downloadUrl），别的地址不动
+        final String target = GithubFinder.downloadUrl(context, url);
         for (Item item : items) {
-            if (item.type == Type.DOWNLOAD && url.equals(item.url)
+            if (item.type == Type.DOWNLOAD && target.equals(item.url)
                     && (item.state == State.WAITING || item.state == State.RUNNING)) {
                 return null;
             }
         }
-        String label = fileName(url);
+        String label = fileName(target);
         Item item = new Item(Type.DOWNLOAD, expectPkg == null ? "" : expectPkg, label, "",
-                System.currentTimeMillis(), false, true, url, threads);
+                System.currentTimeMillis(), false, true, target, threads);
         items.add(0, item);
         persist();
         notifyChanged();
