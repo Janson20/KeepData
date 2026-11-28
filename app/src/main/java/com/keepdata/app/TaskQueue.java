@@ -155,6 +155,14 @@ public final class TaskQueue {
 
     /** 贴一个 apk 直链，多线程下载后直接安装 */
     public Item enqueueDownload(String url, int threads) {
+        return enqueueDownload(url, threads, "");
+    }
+
+    /**
+     * expectPkg 非空时：下回来先核对包名（防止装错应用），装完把这条已卸载记录删掉，
+     * 数据就自动接回去了。从 GitHub 搜到的安装包走这条路。
+     */
+    public Item enqueueDownload(String url, int threads, String expectPkg) {
         for (Item item : items) {
             if (item.type == Type.DOWNLOAD && url.equals(item.url)
                     && (item.state == State.WAITING || item.state == State.RUNNING)) {
@@ -162,7 +170,7 @@ public final class TaskQueue {
             }
         }
         String label = fileName(url);
-        Item item = new Item(Type.DOWNLOAD, "", label, "",
+        Item item = new Item(Type.DOWNLOAD, expectPkg == null ? "" : expectPkg, label, "",
                 System.currentTimeMillis(), false, true, url, threads);
         items.add(0, item);
         persist();
@@ -513,13 +521,38 @@ public final class TaskQueue {
                 task.total = total;
                 maybeNotify(task);
             });
+            if (!task.pkg.isEmpty()) {
+                // 从网上搜来的包，装之前必须先确认是同一个应用，否则会装成别的东西
+                String actual = packageOf(dest);
+                if (actual == null) {
+                    throw new java.io.IOException("读不出这个 APK 的包名，可能不是安装包");
+                }
+                if (!actual.equals(task.pkg)) {
+                    throw new java.io.IOException("下载到的是 " + actual + "，不是 "
+                            + task.pkg + "，已经丢掉");
+                }
+            }
             installFiles(task, java.util.Collections.singletonList(dest),
                     "dl" + Integer.toHexString(task.url.hashCode()));
+            if (!task.pkg.isEmpty()) {
+                new RecordStore(context).remove(task.pkg);
+            }
         } finally {
             //noinspection ResultOfMethodCallIgnored
             dest.delete();
         }
         AppCache.refresh(context);
+    }
+
+    /** 读 APK 里的包名：先确认是同一个应用，再装 */
+    private String packageOf(File apk) {
+        try {
+            android.content.pm.PackageInfo info = context.getPackageManager()
+                    .getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            return info == null ? null : info.packageName;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static String buildInstallCommand(List<String> paths) {

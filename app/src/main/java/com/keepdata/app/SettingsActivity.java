@@ -39,6 +39,7 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialButton btnBattery;
     private TextView tvBattery;
     private TextView tvStatus;
+    private TextInputEditText etGithubToken;
     private MaterialButton btnMigrateUp;
     private MaterialButton btnMigrateDown;
     private TextView tvMigrate;
@@ -68,6 +69,23 @@ public class SettingsActivity extends AppCompatActivity {
         tvBattery = findViewById(R.id.tv_battery);
         tvStatus = findViewById(R.id.tv_status);
         switchAutoQueue = findViewById(R.id.switch_auto_queue);
+        etGithubToken = findViewById(R.id.et_github_token);
+        etGithubToken.setText(GithubFinder.token(this));
+        etGithubToken.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                GithubFinder.prefs(SettingsActivity.this).edit()
+                        .putString("token", s == null ? "" : s.toString().trim()).apply();
+            }
+        });
         btnMigrateUp = findViewById(R.id.btn_migrate_up);
         btnMigrateDown = findViewById(R.id.btn_migrate_down);
         tvMigrate = findViewById(R.id.tv_migrate);

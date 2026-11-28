@@ -137,6 +137,7 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
     private boolean showSystem = false;
     private boolean showFramework = false;
     private boolean appsLoading = true;
+    private boolean githubSearching = false;
     private boolean appsRefreshing = false;
     private String appsSignature = "";
     private boolean statsLoading = false;
@@ -1141,7 +1142,8 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
         LinearLayout container = view.findViewById(R.id.sheet_container);
 
         boolean lost = isLost(record);
-        if (!files.isEmpty() || WebDavConfig.isConfigured(this)) {
+        boolean hasBackup = !files.isEmpty() || WebDavConfig.isConfigured(this);
+        if (hasBackup) {
             addAction(container, R.drawable.ic_restore, "重新安装",
                     lost ? "数据已经没了，只会装回应用"
                             : files.isEmpty() ? "从 WebDAV 下载后安装" : "数据会自动恢复",
@@ -1150,6 +1152,19 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                         doReinstall(record);
                     });
         }
+        addAction(container, R.drawable.ic_download,
+                hasBackup ? "从 GitHub 装" : "去 GitHub 找安装包",
+                hasBackup ? "按名称搜 releases，挑一个装（包名不对会被拦下）"
+                        : "没有备份：先按名称搜 releases，找不到再去商店",
+                () -> {
+                    sheet.dismiss();
+                    findOnGithub(record);
+                });
+        addAction(container, R.drawable.ic_search, "去应用商店", "按包名打开商店的详情页",
+                () -> {
+                    sheet.dismiss();
+                    openStore(record.pkg);
+                });
         if (WebDavConfig.isConfigured(this) && !cloudPkgs.contains(record.pkg) && !files.isEmpty()) {
             addAction(container, R.drawable.ic_cloud_upload, "上传到 WebDAV",
                     WebDavConfig.deleteLocal(this) ? "上传后删掉本地那份" : null,
@@ -1339,6 +1354,109 @@ public class MainActivity extends AppCompatActivity implements ShellClient.Liste
                 }
             });
         });
+    }
+
+    // ---------------------------------------------------------------- GitHub
+
+    /** 没有安装包备份时，按名称去 GitHub 找 releases */
+    private void findOnGithub(RemovedRecord record) {
+        if (githubSearching) {
+            Ui.snack(root, "上一个搜索还没回来");
+            return;
+        }
+        githubSearching = true;
+        Progress progress = showProgress("正在搜 GitHub…");
+        io.execute(() -> {
+            List<GithubFinder.Candidate> found = null;
+            String error = null;
+            try {
+                found = GithubFinder.find(this, record.label, record.pkg);
+            } catch (Throwable t) {
+                error = Ui.error(t);
+            }
+            final List<GithubFinder.Candidate> result = found;
+            final String finalError = error;
+            main.post(() -> {
+                githubSearching = false;
+                progress.dismiss();
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (finalError != null) {
+                    showFailure("搜 GitHub 失败", finalError);
+                    return;
+                }
+                if (result == null || result.isEmpty()) {
+                    promptStore(record);
+                    return;
+                }
+                showGithubCandidates(record, result);
+            });
+        });
+    }
+
+    private void showGithubCandidates(RemovedRecord record, List<GithubFinder.Candidate> found) {
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = getLayoutInflater().inflate(R.layout.sheet_actions, null);
+        bindSheetHeader(view, getDrawable(R.drawable.ic_download), "可能是这些项目",
+                "按「" + record.label + "」搜出来的，装之前会核对包名");
+        LinearLayout container = view.findViewById(R.id.sheet_container);
+
+        for (GithubFinder.Candidate candidate : found) {
+            String title = candidate.fullName()
+                    + (candidate.stars > 0 ? "  ·  ★" + candidate.stars : "");
+            StringBuilder sub = new StringBuilder();
+            if (candidate.description != null && !candidate.description.isEmpty()) {
+                sub.append(candidate.description).append('\n');
+            }
+            sub.append(candidate.apkName);
+            if (candidate.apkSize > 0) {
+                sub.append("  ·  ").append(Ui.formatSize(candidate.apkSize));
+            }
+            addAction(container, R.drawable.ic_download, title, sub.toString(), () -> {
+                sheet.dismiss();
+                installFromGithub(record, candidate);
+            });
+        }
+
+        addAction(container, R.drawable.ic_search, "都不是，去应用商店", null, () -> {
+            sheet.dismiss();
+            openStore(record.pkg);
+        });
+
+        sheet.setContentView(view);
+        sheet.show();
+    }
+
+    private void installFromGithub(RemovedRecord record, GithubFinder.Candidate candidate) {
+        ensureNotificationPermission();
+        // 4 线程：GitHub 的下载地址要先跳一次，开太多并发容易被打回
+        TaskQueue.Item item = TaskQueue.get(this).enqueueDownload(candidate.apkUrl, 4, record.pkg);
+        Ui.snack(root, item == null ? "已经在下载队列里了" : "已加入队列，装完数据会自动回来");
+    }
+
+    private void promptStore(RemovedRecord record) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("GitHub 上没找到")
+                .setMessage("没有搜到带安装包、又对得上「" + record.label + "」的项目。"
+                        + "可以去应用商店按包名看看。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("去应用商店", (dialog, which) -> openStore(record.pkg))
+                .show();
+    }
+
+    private void openStore(String pkg) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg)));
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=" + pkg)));
+        } catch (Throwable t) {
+            Ui.snack(root, "没有能打开应用商店的应用");
+        }
     }
 
     // ---------------------------------------------------------------- restore
