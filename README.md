@@ -171,6 +171,16 @@ Android 11+ 需要授予「所有文件访问」（设置 → 应用 → 特殊�
 Android 10 上 targetSdk 34 强制分区存储，公开目录走不通，只能存在应用内，界面会一直有提示。
 Android 8/9 走的是 WRITE_EXTERNAL_STORAGE 运行时权限，授权后同样可用。
 
+## 隐私
+
+- 应用不收集、不上传任何统计或设备信息。联网只发生在两处：你自己配置的 WebDAV，
+  以及 GitHub 搜索/下载（不用这两个功能时完全离线）
+- 记录、安装包备份、日志都在本机 `/sdcard/Download/KeepData/`；
+  WebDAV 账号密码存在应用私有 SharedPreferences 里，只有「迁移」才会连同记录发到
+  你自己的 WebDAV
+- 仓库里不含任何账号、密钥或个人信息；keystore 是故意公开的测试签名，只为让不同机器
+  编出来的包签名一致（见上面「签名」）
+
 ## 编译
 
 用 Android Studio（Ladybug 2024.2.1 或更新）打开根目录即可；命令行：
@@ -201,14 +211,22 @@ Android 8/9 走的是 WRITE_EXTERNAL_STORAGE 运行时权限，授权后同样�
 
     app/src/main/java/com/keepdata/app/
       App.java              动态取色（Material You）
-      MainActivity.java     界面与流程（M3 组件）
+      MainActivity.java     界面与流程、多选批量卸载、排序筛选
       ShellClient.java      绑定 Shizuku 用户服务、发命令
       ShellService.java     跑在 shell 进程里的 Binder，执行 pm 命令
       ShizukuBridge.java    状态判断与授权
       AppRepository.java    读取已安装应用
-      RecordStore.java      已卸载记录（SharedPreferences）
+      AppCache.java         已安装列表缓存（apps.json）
+      AppEntry.java / AppListAdapter.java / RemovedRecord.java / RemovedAdapter.java
+      RecordStore.java      已卸载记录（records.json）
+      StorageStats.java     数据大小（dumpsys / StorageStatsManager）与数据目录探测
       ApkBackup.java        安装包（含 split）备份与还原
-      AppListAdapter.java / RemovedAdapter.java   RecyclerView 适配器
-      RemovedRecord.java / AppEntry.java / Ui.java
-      Hash.java              SHA-256 校验
-      Migrate.java           记录 + 设置整体迁移
+      TaskQueue.java        上传 / 安装 / 卸载 / 下载的任务队列
+      ApkDownloader.java    多线程分段下载
+      QueueService.java     队列的常驻通知（前台服务）
+      QueueActivity.java / QueueAdapter.java
+      WebDavClient.java / WebDavConfig.java / BackupSync.java / BackupIndex.java
+      GithubFinder.java     没有备份时按名称搜 GitHub releases
+      Hash.java             SHA-256 校验
+      Migrate.java          记录 + 设置整体迁移到 WebDAV
+      Ui.java / LogFile.java
