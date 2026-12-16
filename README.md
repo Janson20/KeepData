@@ -178,8 +178,8 @@ Android 8/9 走的是 WRITE_EXTERNAL_STORAGE 运行时权限，授权后同样�
 - 记录、安装包备份、日志都在本机 `/sdcard/Download/KeepData/`；
   WebDAV 账号密码存在应用私有 SharedPreferences 里，只有「迁移」才会连同记录发到
   你自己的 WebDAV
-- 仓库里不含任何账号、密钥或个人信息；keystore 是故意公开的测试签名，只为让不同机器
-  编出来的包签名一致（见上面「签名」）
+- 仓库里不含任何账号、访问令牌或个人身份信息；keystore 是故意公开的测试签名，只为让不同
+  机器编出来的包签名一致（见上面「签名」）
 
 ## 编译
 
