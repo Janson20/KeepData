@@ -150,11 +150,26 @@ stat 只看父目录的执行权限）。有些 ROM 的「空间清理」会把�
 
 ## 签名
 
-仓库里带了一把固定的测试签名钥匙：keystore/keepdata-test.jks（别名 keepdata，密码 YOUR_KEYSTORE_PASSWORD）。
-debug 和 release 都用它，所以任何机器编出来的包签名都一样 —— 覆盖安装不会因为签名变了而失败，
-Shizuku 的授权也不会因为签名变化被重置。
+仓库**不带**签名钥匙，签名只在本机用。
 
-这是公开的测试钥匙，只适合自己用，不要拿它上架或分发。
+不配也能编：debug 用 Android Studio 自动生成的调试签名，release 产出
+`app-release-unsigned.apk`，要自己再签。
+
+想固定签名（推荐 —— 覆盖安装不会因为签名变了而失败，Shizuku 的授权也不会被重置），
+自己生成一把并放在本机：
+
+    mkdir -p keystore
+    keytool -genkeypair -v -keystore keystore/keepdata.jks -alias keepdata \
+      -keyalg RSA -keysize 2048 -validity 10000
+
+然后在根目录建 `keystore.properties`（已在 .gitignore 里）：
+
+    storeFile=keystore/keepdata.jks
+    storePassword=你的密码
+    keyAlias=keepdata
+    keyPassword=你的密码
+
+构建脚本看到这个文件就会把它用在 debug 和 release 上；没有这个文件就按上面的默认走。
 
 ## 数据放在哪
 
@@ -178,8 +193,7 @@ Android 8/9 走的是 WRITE_EXTERNAL_STORAGE 运行时权限，授权后同样�
 - 记录、安装包备份、日志都在本机 `/sdcard/Download/KeepData/`；
   WebDAV 账号密码存在应用私有 SharedPreferences 里，只有「迁移」才会连同记录发到
   你自己的 WebDAV
-- 仓库里不含任何账号、访问令牌或个人身份信息；keystore 是故意公开的测试签名，只为让不同
-  机器编出来的包签名一致（见上面「签名」）
+- 仓库里不含任何账号、访问令牌、签名钥匙或个人身份信息
 
 ## 编译
 

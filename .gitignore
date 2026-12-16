@@ -1,5 +1,10 @@
 *.iml
 AGENTS.md
+# 签名相关只留本地
+keystore.properties
+*.jks
+*.keystore
+keystore/
 .gradle
 /local.properties
 /.idea

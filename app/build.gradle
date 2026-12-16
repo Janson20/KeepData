@@ -2,6 +2,16 @@ plugins {
     id 'com.android.application'
 }
 
+// 签名钥匙只在本地：仓库里不放 keystore，也不放密码。
+// 想固定签名就自己生成一把（命令见 README「签名」），
+// 在根目录写个 keystore.properties，构建脚本会自己认。
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+def hasKeystore = keystorePropsFile.exists()
+if (hasKeystore) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     namespace 'com.keepdata.app'
     compileSdk 34
@@ -14,24 +24,29 @@ android {
         versionName '1.0'
     }
 
-    // 固定测试签名：keystore 和代码放在一起，任何机器编出来的包签名都一样，
-    // 覆盖安装不会因为签名变了而失败（也不会丢已授权的 Shizuku 权限）。
-    // 这是测试钥匙，密码公开，只适合自己用，不要拿去上架。
+    // 有 keystore.properties 才用自定义签名；没有就退回 debug 默认签名，
+    // release 则产出 unsigned 包（自己再签）。
     signingConfigs {
-        keepdata {
-            storeFile file('../keystore/keepdata-test.jks')
-            storePassword 'YOUR_KEYSTORE_PASSWORD'
-            keyAlias 'keepdata'
-            keyPassword 'YOUR_KEYSTORE_PASSWORD'
+        if (hasKeystore) {
+            keepdata {
+                storeFile rootProject.file(keystoreProps.getProperty('storeFile'))
+                storePassword keystoreProps.getProperty('storePassword')
+                keyAlias keystoreProps.getProperty('keyAlias')
+                keyPassword keystoreProps.getProperty('keyPassword')
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.keepdata
+            if (hasKeystore) {
+                signingConfig signingConfigs.keepdata
+            }
         }
         release {
-            signingConfig signingConfigs.keepdata
+            if (hasKeystore) {
+                signingConfig signingConfigs.keepdata
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
