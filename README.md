@@ -208,6 +208,10 @@ Android 8/9 走的是 WRITE_EXTERNAL_STORAGE 运行时权限，授权后同样�
 
     adb shell pm uninstall -k --user 0 com.example.app
 
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。
+
 ## 目录
 
     app/src/main/java/com/keepdata/app/
