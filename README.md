@@ -1,7 +1,7 @@
 # 卸载保数据（KeepData）
 
 Android 上实现「卸载应用但保留数据」，重装同一包名的应用后数据自动回来 —— 类似 iOS 的「卸载 App」。
-权限通过 **Shizuku** 借用（就是 adb shell 的那套权限），不需要 root。界面用 Material Design 3。
+权限通过 **Shizuku** 借用（就是 adb shell 的那套权限），不需要 root。界面用 Material 3 Expressive。
 
 ## 它是怎么做到的
 
@@ -33,8 +33,11 @@ Android 上实现「卸载应用但保留数据」，重装同一包名的应用
 
 ## 界面
 
-- Material 3 + Material You：Android 12 及以上跟随系统壁纸取色（`DynamicColors`），其余版本用内置蓝色调
-- MaterialToolbar、MaterialCardView 状态卡、TextInputLayout 搜索框、TabLayout 切换、BottomSheetDialog 操作面板、MaterialAlertDialogBuilder 确认弹窗、Snackbar 提示、CircularProgressIndicator 进度
+- Material 3 Expressive 主题（`Theme.Material3Expressive.DayNight.NoActionBar`）：按钮、工具栏、弹窗、开关都走 expressive 默认样式
+- Material You：Android 12 及以上跟随系统壁纸取色（`DynamicColors`），其余版本用内置蓝色调
+- MaterialToolbar、MaterialCardView 状态卡、TextInputLayout 搜索框、TabLayout 切换、BottomSheetDialog 操作面板、MaterialAlertDialogBuilder 确认弹窗、Snackbar 提示
+- 加载用 `LoadingIndicator`（expressive 的流体点），队列进度条用 expressive 波浪（Wavy）样式
+- 图标统一 Material Symbols Rounded（24dp，fill 0），不再混旧版 Material Icons
 - 亮 / 暗色都做了，用的是 M3 的 color role（primary / surface / outline …）
 
 ## 使用
@@ -202,8 +205,9 @@ Android 8/9 走的是 WRITE_EXTERNAL_STORAGE 运行时权限，授权后同样�
     ./gradlew assembleDebug
     # 产物：app/build/outputs/apk/debug/app-debug.apk
 
-- AGP 8.5.2 / Gradle 8.7 / JDK 17 / compileSdk 34 / minSdk 26
-- 依赖：Material 1.12.0、AppCompat 1.7.0、RecyclerView 1.3.2，以及 Shizuku api + provider
+- AGP 8.7.3 / Gradle 8.9 / JDK 17 / compileSdk 35 / minSdk 26
+- 依赖：Material 1.14.0、AppCompat 1.7.0、RecyclerView 1.3.2，以及 Shizuku api + provider
+- M3 Expressive 的主题从 Material 1.14 开始才有；它要求 compileSdk 35、AGP 至少 8.6，别把 compileSdk 降回去
 - 国内网络下载依赖慢，可以把 `settings.gradle` 里注释掉的阿里云镜像打开。
 
 ## 注意

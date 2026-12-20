@@ -10,13 +10,11 @@
     android:paddingEnd="32dp"
     android:paddingBottom="24dp">
 
-    <com.google.android.material.progressindicator.CircularProgressIndicator
+    <com.google.android.material.loadingindicator.LoadingIndicator
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:indeterminate="true"
         app:indicatorColor="?attr/colorPrimary"
-        app:indicatorSize="44dp"
-        app:trackThickness="4dp" />
+        app:indicatorSize="56dp" />
 
     <TextView
         android:id="@+id/tv_progress"

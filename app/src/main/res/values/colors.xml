@@ -16,6 +16,21 @@
     <color name="md_outline_variant">#FFC4C6D0</color>
     <color name="md_error">#FFBA1A1A</color>
     <color name="md_on_error">#FFFFFFFF</color>
+    <color name="md_tertiary">#FF006874</color>
+    <color name="md_on_tertiary">#FFFFFFFF</color>
+    <color name="md_tertiary_container">#FF97F0FF</color>
+    <color name="md_on_tertiary_container">#FF001F24</color>
+    <!-- 容器层：Expressive 的色调卡片、弹窗、列表底色 -->
+    <color name="md_surface_container_lowest">#FFFFFFFF</color>
+    <color name="md_surface_container_low">#FFF2F3FA</color>
+    <color name="md_surface_container">#FFECEEF4</color>
+    <color name="md_surface_container_high">#FFE6E8EE</color>
+    <color name="md_surface_container_highest">#FFE1E3E9</color>
+    <color name="md_surface_bright">#FFF8F9FD</color>
+    <color name="md_surface_dim">#FFD8DAE0</color>
+    <color name="md_surface_inverse">#FF2F3033</color>
+    <color name="md_on_surface_inverse">#FFF0F0F3</color>
+    <color name="md_primary_inverse">#FFA6C8FF</color>
     <color name="md_success">#FF1E8E5A</color>
     <color name="md_warning">#FFB26A00</color>
     <color name="icon_bg">#FF0B57D0</color>

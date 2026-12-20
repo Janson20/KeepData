@@ -21,7 +21,7 @@ public class QueueActivity extends AppCompatActivity implements TaskQueue.Listen
 
     private QueueAdapter adapter;
     private RecyclerView list;
-    private TextView empty;
+    private View empty;
     private TextView subtitle;
     private TaskQueue queue;
 
